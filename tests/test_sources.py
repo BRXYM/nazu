@@ -7,10 +7,37 @@ import wave
 from audio_cache import read_index
 from library import Library, Song
 from providers import Bilibili, LocalMusic
+from sources import migrate_data_dir
 from unittest.mock import AsyncMock, Mock
 
 
 class SourceTests(unittest.IsolatedAsyncioTestCase):
+    def test_legacy_data_directory_migration(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            legacy = base / 'CloudMusicBiu'
+            (legacy / 'logs').mkdir(parents=True)
+            (legacy / 'playlists.json').write_text('{"version":1,"playlists":[]}', encoding='utf8')
+            (legacy / 'logs' / 'playlist.log').write_text('log', encoding='utf8')
+            current = migrate_data_dir(base)
+            self.assertEqual(current, base / 'Daizou')
+            self.assertFalse(legacy.exists())
+            self.assertEqual((current / 'playlists.json').read_text(encoding='utf8'), '{"version":1,"playlists":[]}')
+            self.assertTrue((current / 'logs' / 'playlist.log').is_file())
+
+    def test_existing_data_directory_is_not_overwritten(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            current = base / 'Daizou'
+            legacy = base / 'CloudMusicBiu'
+            current.mkdir()
+            legacy.mkdir()
+            (current / 'playlist.txt').write_text('new', encoding='utf8')
+            (legacy / 'playlist.txt').write_text('old', encoding='utf8')
+            self.assertEqual(migrate_data_dir(base), current)
+            self.assertEqual((current / 'playlist.txt').read_text(encoding='utf8'), 'new')
+            self.assertTrue(legacy.exists())
+
     async def test_legacy_library_and_mixed_playlist(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

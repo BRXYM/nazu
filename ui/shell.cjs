@@ -2,13 +2,13 @@ const { app, BrowserWindow, dialog, ipcMain, session } = require("electron");
 const { createHash } = require("node:crypto");
 const path = require("node:path");
 const address = process.env.PLAYLIST_WINDOW;
-app.setPath("userData", process.env.DIEYIN_PROFILE);
+app.setPath("userData", process.env.DAIZOU_PROFILE);
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 let main;
 app
   .whenReady()
   .then(async () => {
-    const site = session.fromPartition("persist:dieyin-bilibili");
+    const site = session.fromPartition("persist:daizou-bilibili");
     site.setPermissionRequestHandler((_wc, _permission, reply) => reply(false));
     site.setPermissionCheckHandler(() => false);
     // Media elements play Bilibili DASH audio directly from the CDN. The CDN requires
@@ -238,7 +238,7 @@ app
       }
     }
     main = new BrowserWindow({
-      title: "叠音",
+      title: "代奏",
       icon: process.env.PLAYLIST_ICON,
       width: 1160,
       height: 760,
@@ -260,10 +260,10 @@ app
     main.on("closed", () => app.quit());
     main.webContents.on("render-process-gone", () => app.quit());
     const report = () =>
-      main.webContents.send("dieyin:maximized", main.isMaximized());
+      main.webContents.send("daizou:maximized", main.isMaximized());
     main.on("maximize", report);
     main.on("unmaximize", report);
-    ipcMain.handle("dieyin:window", async (event, cmd, args = {}) => {
+    ipcMain.handle("daizou:window", async (event, cmd, args = {}) => {
       if (
         event.sender !== main.webContents ||
         event.senderFrame !== main.webContents.mainFrame
@@ -340,7 +340,7 @@ app
       return main.isMaximized();
     });
     main.once("ready-to-show", () => {
-      if (!process.env.DIEYIN_DIAG) main.show();
+      if (!process.env.DAIZOU_DIAG) main.show();
     });
     await main.loadURL(address);
   })

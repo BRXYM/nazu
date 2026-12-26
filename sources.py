@@ -1,12 +1,42 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
 
 ROOT = Path(__file__).resolve().parent
 PACKAGED = getattr(sys, 'frozen', False)
-DATA_DIR = Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'CloudMusicBiu'
+
+
+def data_base():
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home())
+
+
+def migrate_data_dir(base):
+    current = base / 'Daizou'
+    legacy = base / 'CloudMusicBiu'
+    if current.exists() or not legacy.is_dir():
+        return current
+    try:
+        legacy.rename(current)
+    except OSError:
+        try:
+            shutil.copytree(legacy, current)
+        except OSError:
+            shutil.rmtree(current, ignore_errors=True)
+            return legacy
+    return current
+
+
+def migrate_legacy_data():
+    global DATA_DIR, LOG_DIR
+    DATA_DIR = migrate_data_dir(data_base())
+    LOG_DIR = DATA_DIR / 'logs'
+    return DATA_DIR
+
+
+DATA_DIR = data_base() / 'Daizou'
 LOG_DIR = DATA_DIR / 'logs'
 RUNTIME = Path(sys.executable).resolve().parent / 'runtime' if PACKAGED else ROOT / '.runtime'
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)

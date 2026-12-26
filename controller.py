@@ -61,7 +61,7 @@ class Controller:
                         await self.tick()
                     except (OSError, RuntimeError, TimeoutError) as error:
                         LOG.warning('Monitor: %s', error)
-                        self.status('正在重新连接网易云或 叠音…')
+                        self.status('正在重新连接网易云或 代奏…')
                     await asyncio.sleep(0.45)
             finally:
                 await self.cancel_lookup()
@@ -560,7 +560,7 @@ class Controller:
                     raise RuntimeError('定位位置超出音源时长')
                 state = await play_stream(self.engine, stream, max(0, target))
                 if state != 'playing':
-                    raise RuntimeError('叠音 播放未启动')
+                    raise RuntimeError('代奏 播放未启动')
                 expected = fresh.state
                 fresh = await self.cloud.current()
                 if not fresh or fresh.key != track.key or fresh.state != expected:
@@ -582,9 +582,9 @@ class Controller:
                 elif stream.get('direct'):
                     label = 'B 站音源'
                 if relay:
-                    self.status(f'叠音正在播放 · {candidate.title}，播完后通知原播放器切歌')
+                    self.status(f'代奏正在播放 · {candidate.title}，播完后通知原播放器切歌')
                 else:
-                    self.status(f'叠音正在播放（{label}） · {candidate.title}')
+                    self.status(f'代奏正在播放（{label}） · {candidate.title}')
                 self.post('owned', True)
             finally:
                 if not committed:
@@ -633,7 +633,7 @@ class Controller:
             state = 'error'
         if state in ('idle', 'error'):
             await self.release(resume=True)
-            self.status('叠音 播放已中断，播放已交回原播放器')
+            self.status('代奏 播放已中断，播放已交回原播放器')
         elif state == 'ended':
             await self.advance()
 
@@ -645,7 +645,7 @@ class Controller:
         if await self.cloud.control(track, 'next', {track.state}):
             self.status('已向原播放器发送下一首指令')
         else:
-            self.status('叠音已播完，原播放器未接受下一首指令')
+            self.status('代奏已播完，原播放器未接受下一首指令')
 
     async def action(self, name, arg=None):
         try:

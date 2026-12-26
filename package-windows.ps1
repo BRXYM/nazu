@@ -42,7 +42,7 @@ try {
     $version = (Get-Content -LiteralPath "$PSScriptRoot\VERSION" -Raw).Trim()
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
     $dist = Join-Path $distRoot $version
-    $bundle = Join-Path $dist 'Dieyin'
+    $bundle = Join-Path $dist 'Daizou'
     foreach ($target in @($distRoot, $dist, $bundle)) {
         $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
         if ($existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -61,7 +61,7 @@ try {
     $icon = Join-Path $work 'app.ico'
     & "$PSScriptRoot\windows\make-icon.ps1" -OutputPath $icon
     Invoke-Checked $python @('-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed', '--noupx',
-        '--name', 'Dieyin', '--distpath', $dist, '--workpath', "$work\pyinstaller", '--specpath', $work,
+        '--name', 'Daizou', '--distpath', $dist, '--workpath', "$work\pyinstaller", '--specpath', $work,
         '--collect-submodules', 'winrt', '--exclude-module', 'imageio_ffmpeg',
         '--icon', $icon, '--version-file', $versionInfo, 'main.py')
 
@@ -82,9 +82,9 @@ try {
 
     Copy-Directory "$PSScriptRoot\ui\node_modules\electron\dist" $electron
     Copy-Item -LiteralPath 'ui\shell.cjs' -Destination "$runtime\ui"
-    $installer = Join-Path $dist 'Dieyin-Setup-x64.exe'
+    $installer = Join-Path $dist 'Daizou-Setup-x64.exe'
     Invoke-Checked $compiler @('/V2', '/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DAPP_FILES=$bundle", "/DPACKAGE_OUT=$installer",
         "$PSScriptRoot\windows\installer.nsi")
-    Get-Item -LiteralPath $installer, "$bundle\Dieyin.exe" | Select-Object FullName, Length
+    Get-Item -LiteralPath $installer, "$bundle\Daizou.exe" | Select-Object FullName, Length
 }
 finally { Pop-Location }

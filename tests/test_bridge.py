@@ -67,7 +67,7 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.bridge.stop_engine.assert_awaited_once()
 
     async def test_playback_failure_restores_netease(self):
-        self.bridge.engine.call.side_effect = RuntimeError('叠音 unavailable')
+        self.bridge.engine.call.side_effect = RuntimeError('代奏 unavailable')
         with self.assertRaisesRegex(RuntimeError, 'unavailable'):
             await self.take_over()
         self.assertEqual(self.ops, ['pause', 'play'])

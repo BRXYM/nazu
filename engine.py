@@ -38,7 +38,7 @@ class Engine:
         exe = RUNTIME / 'electron' / 'electron.exe' if PACKAGED else folder / 'node_modules/electron/dist/electron.exe'
         profile = DATA_DIR / 'desktop'
         profile.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, PLAYLIST_WINDOW=address + '/#' + token, DIEYIN_PROFILE=str(profile),
+        env = dict(os.environ, PLAYLIST_WINDOW=address + '/#' + token, DAIZOU_PROFILE=str(profile),
                    PLAYLIST_ICON=str(folder / ('assets' if PACKAGED else 'public/assets') / 'mark.png'))
         env.pop('ELECTRON_RUN_AS_NODE', None)
         with (LOG_DIR / 'desktop.log').open('w', encoding='utf8') as log:

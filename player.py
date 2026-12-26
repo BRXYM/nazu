@@ -226,7 +226,7 @@ class Player:
     async def poll(self):
         try:
             if not self.engine.child or self.engine.child.poll() is not None:
-                raise RuntimeError('叠音 已关闭')
+                raise RuntimeError('代奏 已关闭')
             info = await self.engine.call('status', timeout=3)
             if info['state'] == 'ended':
                 self.update(state='ended', position=info['duration'] or self.playback.duration)

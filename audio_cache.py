@@ -87,7 +87,7 @@ class AudioCache:
             with path.open('rb') as source:
                 if source.read(8)[4:] != b'ftyp':
                     return None
-            return {**record, 'id': 'cloudmusic-bridge:local:' + key, 'path': path}
+            return {**record, 'id': 'daizou:local:' + key, 'path': path}
         except (ValueError, OSError, KeyError, TypeError):
             return None
 
