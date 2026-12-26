@@ -20,16 +20,27 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
             (legacy / 'playlists.json').write_text('{"version":1,"playlists":[]}', encoding='utf8')
             (legacy / 'logs' / 'playlist.log').write_text('log', encoding='utf8')
             current = migrate_data_dir(base)
-            self.assertEqual(current, base / 'Daizou')
+            self.assertEqual(current, base / 'Nazu')
             self.assertFalse(legacy.exists())
             self.assertEqual((current / 'playlists.json').read_text(encoding='utf8'), '{"version":1,"playlists":[]}')
             self.assertTrue((current / 'logs' / 'playlist.log').is_file())
 
+    def test_previous_data_directory_migration(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            legacy = base / 'Daizou'
+            legacy.mkdir()
+            (legacy / 'playlists.json').write_text('{"version":1,"playlists":[]}', encoding='utf8')
+            current = migrate_data_dir(base)
+            self.assertEqual(current, base / 'Nazu')
+            self.assertFalse(legacy.exists())
+            self.assertTrue((current / 'playlists.json').is_file())
+
     def test_existing_data_directory_is_not_overwritten(self):
         with TemporaryDirectory() as temp:
             base = Path(temp)
-            current = base / 'Daizou'
-            legacy = base / 'CloudMusicBiu'
+            current = base / 'Nazu'
+            legacy = base / 'Daizou'
             current.mkdir()
             legacy.mkdir()
             (current / 'playlist.txt').write_text('new', encoding='utf8')

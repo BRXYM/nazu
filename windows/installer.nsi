@@ -1,13 +1,14 @@
 Unicode true
 !include MUI2.nsh
 
-!define PRODUCT "代奏"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Daizou"
-!define LEGACY_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CloudMusicBiu"
+!define PRODUCT "Nazu"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Nazu"
+!define LEGACY_UNINSTALL_KEY_DAIZOU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Daizou"
+!define LEGACY_UNINSTALL_KEY_BIU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CloudMusicBiu"
 
 Name "${PRODUCT}"
 OutFile "${PACKAGE_OUT}"
-InstallDir "$LOCALAPPDATA\Programs\Daizou"
+InstallDir "$LOCALAPPDATA\Programs\Nazu"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
@@ -18,8 +19,8 @@ VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
 
 !define MUI_ICON "${APP_FILES}\runtime\app.ico"
 !define MUI_UNICON "${APP_FILES}\runtime\app.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\Daizou.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "启动代奏"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Nazu.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "启动 Nazu"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -29,11 +30,16 @@ VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
 
 !macro RequireClosed prefix
 Function ${prefix}.onInit
-  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\DaizouPackaged") p .r0'
-  StrCmp $0 0 check_legacy
+  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\NazuPackaged") p .r0'
+  StrCmp $0 0 check_daizou
   System::Call 'kernel32::CloseHandle(p r0)'
   Goto blocked
-  check_legacy:
+  check_daizou:
+  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\DaizouPackaged") p .r0'
+  StrCmp $0 0 check_cloudmusic
+  System::Call 'kernel32::CloseHandle(p r0)'
+  Goto blocked
+  check_cloudmusic:
   System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\CloudMusicBiuPackaged") p .r0'
   StrCmp $0 0 closed
   System::Call 'kernel32::CloseHandle(p r0)'
@@ -55,17 +61,21 @@ Section "安装"
   IfFileExists "$INSTDIR\runtime\biu\resources\app\.electron\main.mjs" 0 +2
   RMDir /r "$INSTDIR\runtime\biu"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  DeleteRegKey HKCU "${LEGACY_UNINSTALL_KEY}"
+  DeleteRegKey HKCU "${LEGACY_UNINSTALL_KEY_DAIZOU}"
+  DeleteRegKey HKCU "${LEGACY_UNINSTALL_KEY_BIU}"
+  Delete "$SMPROGRAMS\代奏.lnk"
   Delete "$SMPROGRAMS\叠音.lnk"
   Delete "$SMPROGRAMS\网易云 × Biu.lnk"
   Delete "$SMPROGRAMS\自选歌单.lnk"
+  RMDir /r "$LOCALAPPDATA\Programs\Daizou"
   RMDir /r "$LOCALAPPDATA\Programs\CloudMusicBiu"
+  Delete "$INSTDIR\Daizou.exe"
   Delete "$INSTDIR\CloudMusicBiu.exe"
   Delete "$INSTDIR\Dieyin.exe"
-  CreateShortcut "$SMPROGRAMS\代奏.lnk" "$INSTDIR\Daizou.exe"
+  CreateShortcut "$SMPROGRAMS\Nazu.lnk" "$INSTDIR\Nazu.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Daizou.exe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Nazu.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
@@ -75,9 +85,9 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
   SetOutPath "$LOCALAPPDATA"
-  Delete "$SMPROGRAMS\代奏.lnk"
+  Delete "$SMPROGRAMS\Nazu.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
-  Delete "$INSTDIR\Daizou.exe"
+  Delete "$INSTDIR\Nazu.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE-Biu.md"
   Delete "$INSTDIR\Uninstall.exe"

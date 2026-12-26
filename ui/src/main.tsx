@@ -279,7 +279,7 @@ function App() {
   const video = follow ? state["follow-cover"] || sessionArt : state.cover;
   const art = follow ? video : embedded || video;
   const player = playerName(current?.source);
-  const origin = owned ? player + " · 代奏接管" : player;
+  const origin = owned ? player + " · Nazu 接管" : player;
   const sourceName = state.sources[state.preferred || "local"]?.name || "本地音乐";
   const known = progress?.position != null;
   const membership = state["follow-membership"];
@@ -340,7 +340,7 @@ function App() {
             文件: [
               ["新建歌单", () => edit("create")],
               ["打开缓存目录", () => send("open")],
-              ["退出代奏", () => window.desktopWindow.run("close")],
+              ["退出 Nazu", () => window.desktopWindow.run("close")],
             ],
             播放: [
               [
@@ -374,7 +374,7 @@ function App() {
             ],
             帮助: [
               ["使用说明", () => show("help")],
-              ["关于代奏", () => show("about")],
+              ["关于 Nazu", () => show("about")],
             ],
           }}
         >
@@ -432,7 +432,7 @@ function App() {
         {(modal === "help" || modal === "about") && (
           <div className="overlay">
             <div className="dialog flex">
-              <strong>{modal === "help" ? "使用说明" : "代奏 " + __APP_VERSION__}</strong>
+              <strong>{modal === "help" ? "使用说明" : "Nazu " + __APP_VERSION__}</strong>
               <p>
                 {modal === "help"
                   ? "按 Ctrl+F 搜索音乐，按住 Ctrl 多选添加。自动跟随会搜索匹配的 B 站音源，按当前进度播放，播完后通知原播放器切到下一首。请在原播放器中开启 Windows 媒体控制（SMTC）。"
@@ -642,7 +642,7 @@ function App() {
                   <h3 className="truncate" title={current?.title}>{current?.title || (follow ? "等待播放器" : "自动跟随已关闭")}</h3>
                   <div className="session-artist truncate">{current ?
                     [current.artist || "未知歌手", current.album].filter(Boolean).join("  ·  ") :
-                    follow ? "在音乐播放器中开启 Windows 媒体控制（SMTC）并播放歌曲" : "开启后，代奏会自动识别正在播放的曲目"}</div>
+                    follow ? "在音乐播放器中开启 Windows 媒体控制（SMTC）并播放歌曲" : "开启后，Nazu 会自动识别正在播放的曲目"}</div>
                   {current && (known && duration > 0 ?
                     <div className="session-time">
                       <span>{clock(position)}</span>
@@ -947,7 +947,7 @@ function App() {
             <>
               <p>
                 允许本机应用搜索外部音源、获取临时链接或通过 POST /v1/play
-                发送媒体地址给代奏播放。
+                发送媒体地址给 Nazu 播放。
               </p>
               <strong>{state.api?.[0] ?? "接口已关闭"}</strong>
               <section>
@@ -979,7 +979,7 @@ function App() {
           {page === 4 && (
             <>
               <strong>哔哩哔哩网页登录</strong>
-              <p>搜索复用代奏内的 B 站网页会话。登录后关闭网页并刷新状态。播放时直接使用 B 站视频音轨，也可使用授权媒体库或本地缓存。</p>
+              <p>搜索复用 Nazu 内的 B 站网页会话。登录后关闭网页并刷新状态。播放时直接使用 B 站视频音轨，也可使用授权媒体库或本地缓存。</p>
               <section>
                 <Button onClick={() => send("bili-login")}>登录 B 站</Button>
                 <Button variant="secondary" onClick={() => send("bili-status")}>刷新状态</Button>
@@ -1163,7 +1163,7 @@ function App() {
                 "当前没有播放"
               }
               artist={(follow ? current?.artist : playback?.song?.author) || ""}
-              source={follow ? origin : playback?.playlist || "代奏"}
+              source={follow ? origin : playback?.playlist || "Nazu"}
               audio={follow ? sessionArt : embedded}
               video={video}
               playing={playing}
@@ -1274,7 +1274,7 @@ function App() {
             <input
               type="range"
               className="w-24"
-              title="代奏播放音量"
+              title="Nazu 播放音量"
               disabled={follow && !owned}
               value={volume}
               onChange={(e) => {

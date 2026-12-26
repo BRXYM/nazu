@@ -55,7 +55,7 @@ export function TitleBar({
     <div className="titlebar">
       <div className="brand">
         <img src="/assets/mark.png" width={26} alt="" />
-        代奏
+        Nazu
       </div>
       <button title={compact ? "展开侧栏" : "收起侧栏"} onClick={collapse}>
         <PanelLeft size={17} />

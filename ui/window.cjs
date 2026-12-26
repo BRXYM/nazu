@@ -1,5 +1,5 @@
 const { contextBridge, ipcRenderer } = require("electron");
-const invoke = (cmd, args) => ipcRenderer.invoke("daizou:window", cmd, args);
+const invoke = (cmd, args) => ipcRenderer.invoke("nazu:window", cmd, args);
 let audio, context, analyser, listener, timer;
 // Playback helpers adapted from wood3n/biu, src/store/play-list.ts
 // https://github.com/wood3n/biu/blob/7d499206f6b19876c2f2fd2a84580b1cee683101/src/store/play-list.ts
@@ -52,8 +52,8 @@ contextBridge.exposeInMainWorld("desktopWindow", {
   run: (cmd) => invoke(cmd),
   subscribe: (callback) => {
     const report = (_, value) => callback(value);
-    ipcRenderer.on("daizou:maximized", report);
-    return () => ipcRenderer.removeListener("daizou:maximized", report);
+    ipcRenderer.on("nazu:maximized", report);
+    return () => ipcRenderer.removeListener("nazu:maximized", report);
   },
   spectrum: (callback) => {
     listener = callback;
@@ -122,7 +122,7 @@ async function command(cmd, args) {
         }
         if ("mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
           navigator.mediaSession.metadata = new MediaMetadata({
-            title: args.title || "代奏",
+            title: args.title || "Nazu",
             artist: args.artist || "",
           });
         }

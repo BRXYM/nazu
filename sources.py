@@ -14,18 +14,22 @@ def data_base():
 
 
 def migrate_data_dir(base):
-    current = base / 'Daizou'
-    legacy = base / 'CloudMusicBiu'
-    if current.exists() or not legacy.is_dir():
+    current = base / 'Nazu'
+    if current.exists():
         return current
-    try:
-        legacy.rename(current)
-    except OSError:
+    for name in ('Daizou', 'CloudMusicBiu'):
+        legacy = base / name
+        if not legacy.is_dir():
+            continue
         try:
-            shutil.copytree(legacy, current)
+            legacy.rename(current)
         except OSError:
-            shutil.rmtree(current, ignore_errors=True)
-            return legacy
+            try:
+                shutil.copytree(legacy, current)
+            except OSError:
+                shutil.rmtree(current, ignore_errors=True)
+                return legacy
+        return current
     return current
 
 
@@ -36,7 +40,7 @@ def migrate_legacy_data():
     return DATA_DIR
 
 
-DATA_DIR = data_base() / 'Daizou'
+DATA_DIR = data_base() / 'Nazu'
 LOG_DIR = DATA_DIR / 'logs'
 RUNTIME = Path(sys.executable).resolve().parent / 'runtime' if PACKAGED else ROOT / '.runtime'
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)

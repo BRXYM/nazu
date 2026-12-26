@@ -125,7 +125,7 @@ class LocalMusic:
         pair = self.entries.get(song.source_id)
         if not pair or not pair[1].is_file() or pair[1].is_symlink() or not pair[1].resolve().is_relative_to(self.root):
             raise ValueError('本地文件已移动或不在所选目录')
-        return {**asdict(pair[0]), 'path': pair[1], 'id': 'daizou:local:' + song.source_id}
+        return {**asdict(pair[0]), 'path': pair[1], 'id': 'nazu:local:' + song.source_id}
 
 
 class NeteasePlaylist:
