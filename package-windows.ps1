@@ -43,14 +43,18 @@ try {
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
     $dist = Join-Path $distRoot $version
     $bundle = Join-Path $dist 'Nazu'
+    $portableMarker = Join-Path $bundle 'portable.flag'
+    $portableZip = Join-Path $dist 'Nazu-Portable-x64.zip'
     foreach ($target in @($distRoot, $dist, $bundle)) {
         $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
         if ($existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "The build output is a redirect: $target"
         }
     }
-    if (Test-Path -LiteralPath (Join-Path $bundle 'AudioCache')) {
-        throw 'Portable audio data found. Build into a new version directory to preserve the cache.'
+    foreach ($folder in @('AudioCache', 'data')) {
+        if (Test-Path -LiteralPath (Join-Path $bundle $folder)) {
+            throw "Runtime data found in the build folder ($folder). Build into a new version directory to preserve user data."
+        }
     }
     $work = Join-Path $PSScriptRoot '.runtime\windows-build'
     New-Item -ItemType Directory -Path $work -Force | Out-Null
@@ -82,9 +86,19 @@ try {
 
     Copy-Directory "$PSScriptRoot\ui\node_modules\electron\dist" $electron
     Copy-Item -LiteralPath 'ui\shell.cjs' -Destination "$runtime\ui"
+    Remove-Item -LiteralPath $portableMarker -Force -ErrorAction SilentlyContinue
     $installer = Join-Path $dist 'Nazu-Setup-x64.exe'
     Invoke-Checked $compiler @('/V2', '/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DAPP_FILES=$bundle", "/DPACKAGE_OUT=$installer",
         "$PSScriptRoot\windows\installer.nsi")
-    Get-Item -LiteralPath $installer, "$bundle\Nazu.exe" | Select-Object FullName, Length
+    [IO.File]::WriteAllText($portableMarker, "Portable mode. Runtime data is stored in the data folder next to Nazu.exe.`r`n", [Text.UTF8Encoding]::new($false))
+    Remove-Item -LiteralPath $portableZip -Force -ErrorAction SilentlyContinue
+    Push-Location $dist
+    try {
+        Invoke-Checked $sevenZip @('a', '-tzip', '-mx=5', '-y', $portableZip, 'Nazu')
+    }
+    finally {
+        Pop-Location
+    }
+    Get-Item -LiteralPath $installer, $portableZip, "$bundle\Nazu.exe" | Select-Object FullName, Length
 }
 finally { Pop-Location }

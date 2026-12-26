@@ -7,7 +7,7 @@ import wave
 from audio_cache import read_index
 from library import Library, Song
 from providers import Bilibili, LocalMusic
-from sources import migrate_data_dir
+from sources import migrate_data_dir, resolve_data_dir
 from unittest.mock import AsyncMock, Mock
 
 
@@ -35,6 +35,17 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(current, base / 'Nazu')
             self.assertFalse(legacy.exists())
             self.assertTrue((current / 'playlists.json').is_file())
+
+    def test_portable_data_directory(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = root / 'Nazu'
+            app.mkdir()
+            base = root / 'local'
+            self.assertEqual(resolve_data_dir(app, True, base), base / 'Nazu')
+            (app / 'portable.flag').write_text('portable', encoding='utf8')
+            self.assertEqual(resolve_data_dir(app, True, base), app / 'data')
+            self.assertEqual(resolve_data_dir(app, False, base), base / 'Nazu')
 
     def test_existing_data_directory_is_not_overwritten(self):
         with TemporaryDirectory() as temp:

@@ -9,10 +9,10 @@ from library import BVID, Song
 from hashlib import sha256
 from dataclasses import asdict
 from uuid import uuid4
-from sources import CREATE_NO_WINDOW, RUNTIME, DATA_DIR, PACKAGED, ROOT, USER_AGENT
+from sources import CREATE_NO_WINDOW, RUNTIME, DATA_DIR, PACKAGED, ROOT, USER_AGENT, APP_DIR
 
 
-DEFAULT_FOLDER = (Path(sys.executable).parent if PACKAGED else ROOT) / 'AudioCache'
+DEFAULT_FOLDER = (APP_DIR if PACKAGED else ROOT) / 'AudioCache'
 SETTING = DATA_DIR / 'audio-folder.txt'
 
 
