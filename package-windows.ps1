@@ -14,27 +14,16 @@ function Copy-Directory {
 
 Push-Location $PSScriptRoot
 try {
-    $biu = Join-Path $PSScriptRoot '.runtime\biu'
-    if (-not (Test-Path "$biu\dist\web\index.html") -or -not (Test-Path .runtime\fpcalc)) {
+    if (-not (Test-Path .runtime\fpcalc)) {
         & "$PSScriptRoot\setup.ps1"
     }
     $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
     Invoke-Checked $python @('-m', 'pip', 'install', '-r', 'requirements.txt', 'pyinstaller==6.22.3')
 
-    $runtimeWork = Join-Path $PSScriptRoot '.runtime\windows-prod'
-    New-Item -ItemType Directory -Path $runtimeWork -Force | Out-Null
-    Copy-Item -LiteralPath "$biu\package.json", "$biu\pnpm-lock.yaml" -Destination $runtimeWork
-    $previousStrict = $env:npm_config_engine_strict
-    try {
-        $env:npm_config_engine_strict = 'false'
-        Invoke-Checked pnpm @('--dir', $runtimeWork, 'install', '--prod', '--frozen-lockfile', '--ignore-scripts', '--config.node-linker=hoisted')
-    }
-    finally { $env:npm_config_engine_strict = $previousStrict }
-
-    $sevenZip = Get-ChildItem "$biu\node_modules\.pnpm" -Directory -Filter '7zip-bin@*' |
-        ForEach-Object { Join-Path $_.FullName 'node_modules\7zip-bin\win\x64\7za.exe' } |
-        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-    if (-not $sevenZip) { throw '7-Zip was not found in the Biu build dependencies.' }
+    Invoke-Checked npm @('--prefix', 'ui', 'ci', '--ignore-scripts', '--no-audit', '--no-fund')
+    Invoke-Checked npm @('--prefix', 'ui', 'run', 'build')
+    Invoke-Checked node @('ui/node_modules/electron/install.js')
+    $sevenZip = Join-Path $PSScriptRoot 'ui\node_modules\7zip-bin\win\x64\7za.exe'
     $nsisVersion = 'nsis-3.0.4.1'
     $nsis = Join-Path $PSScriptRoot ".runtime\$nsisVersion"
     $compiler = Join-Path $nsis 'Bin\makensis.exe'
@@ -50,50 +39,52 @@ try {
     }
 
     $distRoot = Join-Path $PSScriptRoot 'dist'
-    $versionLine = Select-String -LiteralPath "$PSScriptRoot\windows\version.txt" -Pattern "StringStruct\('ProductVersion', '([\d.]+)'\)"
-    if (-not $versionLine) { throw 'Could not read the Windows package version.' }
-    $dist = Join-Path $distRoot $versionLine.Matches[0].Groups[1].Value
-    $bundle = Join-Path $dist 'CloudMusicBiu'
+    $version = (Get-Content -LiteralPath "$PSScriptRoot\VERSION" -Raw).Trim()
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
+    $dist = Join-Path $distRoot $version
+    $bundle = Join-Path $dist 'Dieyin'
     foreach ($target in @($distRoot, $dist, $bundle)) {
         $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
         if ($existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "The build output is a redirect: $target"
         }
     }
+    if (Test-Path -LiteralPath (Join-Path $bundle 'AudioCache')) {
+        throw 'Portable audio data found. Build into a new version directory to preserve the cache.'
+    }
     $work = Join-Path $PSScriptRoot '.runtime\windows-build'
     New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $versionInfo = Join-Path $work 'version.txt'
+    $template = Get-Content -LiteralPath "$PSScriptRoot\windows\version.txt" -Raw -Encoding UTF8
+    $metadata = $template.Replace('@VERSION@', $version).Replace('@TUPLE@', $version.Replace('.', ', ') + ', 0')
+    [IO.File]::WriteAllText($versionInfo, $metadata, [Text.UTF8Encoding]::new($false))
     $icon = Join-Path $work 'app.ico'
     & "$PSScriptRoot\windows\make-icon.ps1" -OutputPath $icon
     Invoke-Checked $python @('-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed', '--noupx',
-        '--name', 'CloudMusicBiu', '--distpath', $dist, '--workpath', "$work\pyinstaller", '--specpath', $work,
-        '--collect-submodules', 'winrt',
-        '--icon', $icon, '--version-file', "$PSScriptRoot\windows\version.txt", 'main.py')
+        '--name', 'Dieyin', '--distpath', $dist, '--workpath', "$work\pyinstaller", '--specpath', $work,
+        '--collect-submodules', 'winrt', '--exclude-module', 'imageio_ffmpeg',
+        '--icon', $icon, '--version-file', $versionInfo, 'main.py')
 
     $runtime = Join-Path $bundle 'runtime'
-    $electron = Join-Path $runtime 'biu'
-    $app = Join-Path $electron 'resources\app'
-    New-Item -ItemType Directory -Path "$electron\resources\electron\ffmpeg", $app -Force | Out-Null
+    $electron = Join-Path $runtime 'electron'
+    New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+    Copy-Directory "$PSScriptRoot\ui\dist" "$runtime\ui"
+    Copy-Item -LiteralPath 'ui\window.cjs' -Destination "$runtime\ui"
+    $ffmpeg = Get-ChildItem .venv/Lib/site-packages/imageio_ffmpeg/binaries -Filter 'ffmpeg*.exe' | Select-Object -First 1
+    Copy-Item -LiteralPath $ffmpeg.FullName -Destination "$runtime\ffmpeg.exe"
     Copy-Item -LiteralPath $icon -Destination $runtime
-    Copy-Item -LiteralPath README.md -Destination $bundle
+    Copy-Item -LiteralPath README.md, LICENSE-Biu.md -Destination $bundle
     $fpcalc = Get-ChildItem .runtime\fpcalc -Filter fpcalc.exe -Recurse | Select-Object -First 1
     if (-not $fpcalc) { throw 'Chromaprint was not found. Run setup.ps1.' }
     New-Item -ItemType Directory -Path "$runtime\fpcalc" -Force | Out-Null
     Copy-Item -LiteralPath $fpcalc.FullName -Destination "$runtime\fpcalc\fpcalc.exe"
     if (Test-Path .runtime\capture.exe) { Copy-Item -LiteralPath .runtime\capture.exe -Destination $runtime }
 
-    Copy-Directory "$biu\node_modules\electron\dist" $electron
-    Copy-Directory "$biu\.electron" "$app\.electron"
-    Copy-Directory "$biu\.electron\icons" "$electron\resources\.electron\icons"
-    Copy-Directory "$biu\dist\web" "$app\dist\web"
-    Invoke-Checked node @("$PSScriptRoot\windows\copy-biu-dependencies.mjs", "$app\.electron\main.mjs",
-        "$runtimeWork\node_modules", "$app\node_modules")
-    Copy-Item -LiteralPath "$biu\electron\ffmpeg\ffmpeg.exe" -Destination "$electron\resources\electron\ffmpeg"
-    Copy-Item -LiteralPath "$biu\LICENSE" -Destination "$app\LICENSE"
-    '{"name":"biu-playlist-player","version":"1.16.0","private":true,"type":"module","main":".electron/main.mjs"}' |
-        Set-Content -LiteralPath "$app\package.json" -Encoding Ascii
-    $installer = Join-Path $dist 'BiuPlaylist-Setup-x64.exe'
-    Invoke-Checked $compiler @('/V2', '/INPUTCHARSET', 'UTF8', "/DAPP_FILES=$bundle", "/DPACKAGE_OUT=$installer",
+    Copy-Directory "$PSScriptRoot\ui\node_modules\electron\dist" $electron
+    Copy-Item -LiteralPath 'ui\shell.cjs' -Destination "$runtime\ui"
+    $installer = Join-Path $dist 'Dieyin-Setup-x64.exe'
+    Invoke-Checked $compiler @('/V2', '/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DAPP_FILES=$bundle", "/DPACKAGE_OUT=$installer",
         "$PSScriptRoot\windows\installer.nsi")
-    Get-Item -LiteralPath $installer, "$bundle\CloudMusicBiu.exe" | Select-Object FullName, Length
+    Get-Item -LiteralPath $installer, "$bundle\Dieyin.exe" | Select-Object FullName, Length
 }
 finally { Pop-Location }

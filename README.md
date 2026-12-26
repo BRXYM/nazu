@@ -1,66 +1,64 @@
-# 叠音（Dieyin）
+# 叠音
 
-叠音是一款独立的 Windows 播放器，也可以**跟随网易云当前正在播放的歌曲**。开启跟随后，程序识别需要会员的曲目，搜索 B 站公开音源，并用试听片段核对音频指纹。匹配成功后自动暂停网易云、用 Biu 播放，结束后回到网易云队列继续下一首。
+Windows 音视频播放器。导入本地视频，粘贴 HTTP(S) 媒体直链，或接入独立搜索服务。首次播放视频时，叠音用 FFmpeg 把第一条音轨提取成 AAC 编码的 M4A，后续从本地播放。原视频保持原样。
 
-平时可以直接搜索 B 站、创建自己的歌单并连续播放。其他应用也可以通过本机 HTTP 接口搜索和获取音源。桌面界面使用 Qt 6（PySide6）。
+## 使用
 
-## 安装和使用
+- 音乐库 → 导入音视频。可多选，双击曲目开始提取和播放。
+- 顶部选择「媒体直链」并粘贴地址，按回车后可试听或加入歌单。远程文件需完整下载到临时文件后提取，完成后清理临时文件。请留出足够空间。仅支持可直接读取的有限时长媒体文件。网页、直播、加密内容、无音轨视频需要另行处理。
+- 设置 → 本地音乐。默认扫描 Windows 音乐文件夹，也可指定其他目录。搜索范围包括歌单中导入的本地文件。常见本地音频可直接播放。
+- 设置 → 音频缓存。默认保存到程序旁的 AudioCache，切换位置后原文件留在旧目录。音频按资源 ID 命名，索引记录在 biu-index.sqlite3（沿用历史文件名）。旧版免安装用户可把缓存位置设为旧目录。
+- 点击播放栏封面展开，按 Esc 收起。可选择封面背景和实时频谱。
+- 收藏页可读取网易云公开歌单。请开启网易云客户端的 SMTC。叠音默认启动跟随，停止跟随后会记住选择。优先检查已保存的对应关系，再按设置选择 B 站网页、本地音乐或自定义服务搜索。普通暂停不会触发接管。支持识别网易云、QQ 音乐、酷狗、酷我等播放器的 Windows 媒体会话。开启会员歌曲自动替换时，正在播放的会员歌曲也会自动搜索匹配。曲库权限不能代表当前账号权益，判断可能有误。网易云播放中可采集约 14 秒进程音频，在 B 站候选音轨中定位当前进度，临时片段随后删除；其他播放器按曲名、歌手和时长匹配，并从原播放器当前进度开始，缺少时间轴时从头播放。B 站音轨直接播放视频的音频流，不写入音频缓存。若客户端未发布被阻止的曲目，无法自动识别。无法定位或音轨不可用时保留原播放。
+- 歌单保存在 %LOCALAPPDATA%\CloudMusicBiu\playlists.sqlite3，早期 JSON 歌单自动迁移。旧版平台曲目优先使用缓存。缺少缓存时，指定的外部服务需支持通过旧资源 id 和 page 解析。
 
-1. 从 [GitHub Releases](https://github.com/BRXYM/dieyin/releases/latest) 下载 `BiuPlaylist-Setup-x64.exe`。安装后从开始菜单打开「自选歌单」。
-2. 在左侧点击「新建」，输入歌单名称。歌单可以重命名、调整歌曲顺序或移除曲目。
-3. 切到「搜索 B 站」，输入歌名或歌手，也可以粘贴 B 站视频链接、短链或 BV 号。分集视频链接会列出各分集供选择。
-4. 选择一条或多条结果，点击「添加所选」。回到歌单，点击「播放全部」或双击一首歌曲。
+## 跟随页面
 
-播放结束后会接着播当前队列的下一首。播放器支持暂停、上一首、下一首、进度拖动、音量和列表循环。播放队列沿用开始播放时的歌单顺序，下次从歌单开始播放时会使用最新顺序。
+「搜索并接力」按原播放器的曲名和歌手搜索，不要求会员标记。顶部搜索也可自动接力，跟随页可取消勾选。命中匹配当前曲目的可用结果后，先备好媒体，再暂停原播放器并确认暂停，随后由叠音按当前进度播放。原播放器未提供时间轴时，网易云通过音频指纹定位，其他播放器从头播放。也可从结果中手动选择版本。自然播完只发送一次下一首指令，不额外发送播放指令。搜索无结果、媒体不可用或上游已切歌时不打断播放。
 
-软件使用电脑的网络连接访问 B 站公开音源。音源删除、限制访问或站点接口变化时，可在歌单里更换一个 B 站版本。歌单保存在 `%LOCALAPPDATA%\CloudMusicBiu\playlists.json`，可以复制该文件进行备份或迁移。运行日志在同一目录的 `logs` 子目录下。
+跟随页和 B 站搜索结果页可选择搜索规则，规则会保存到 %LOCALAPPDATA%\CloudMusicBiu\search-rule.txt，用于自动匹配、顶部搜索结果排序和接力播放：
 
-## 自动跟随网易云
+- 接近优先 · 播放量择优（默认）：在指纹匹配度或元数据最接近的候选中，选择 B 站播放量最高的版本。
+- 播放量最高优先：在匹配当前曲目的可用候选中，优先播放播放量最高的版本。
+- 音频匹配度优先：优先选择音频指纹或元数据匹配度最高的版本，播放量仅用于同分比较。
+- 时长最接近优先：优先选择时长最接近原曲的匹配版本。
 
-1. 在网易云音乐的「设置 → 系统」开启 SMTC。
-2. 在自选歌单左侧打开「跟随网易云」，点击「开启自动跟随」。在网易云里照常使用喜欢列表、推荐或播放队列。
-3. 指纹通过时会自动接管。试听片段不可用或无法确认时，可以手选候选。点击「交回网易云」可结束本次接管，点击「停止跟随」可回到自选歌单模式。
+设置 → 优先 UP 主可每行填写一个 B 站 UP 主名称（也可用逗号分隔），保存到 %LOCALAPPDATA%\CloudMusicBiu\preferred-uploaders.txt。自动匹配、顶部搜索结果和接力播放会优先从这些 UP 主的可用音轨中挑选，再按当前搜索规则择优；这些 UP 主没有可用或可靠匹配的音轨时，自动回退到其他 UP 主。
 
-会员状态根据访客的标准音质权限判断。指纹可来自公开试听，或来自 Windows 对网易云播放进程的短暂采样。按进程采样需要支持 Process Loopback 的 Windows 版本，例如 Windows 11。
+「会员歌曲自动替换」默认开启，独立于「自动跟随」，两项设置都会保存。跟随网易云时，叠音会用曲名和歌手向网易云查询曲库标记，暂停也显示识别结果。关闭替换后仍识别，不再自动搜索或接管，已自动接管的播放交回原播放器。手动选择的播放不受开关影响。无法确认类型时可点击「重新识别」。
 
-## 本机音频接口
+启用自动跟随后，启动时直接显示跟随页。封面、曲名、歌手、专辑、进度和控制能力来自 Windows 媒体会话。播放器提供时间轴时，页面和底栏同步更新，支持定位时可拖动底栏。未提供时间轴时，「已跟随播放」只累计连接期间的播放时间，暂停时停止，切歌时清零，不用于接管定位。接管后显示叠音实际播放进度。
 
-在「本机音频接口」页点击「启用接口」，然后复制服务地址和访问令牌。默认地址为 `http://127.0.0.1:17864`。也可以使用 `CloudMusicBiu.exe --api` 启动播放器时开启接口，并用 `--api-port` 指定端口。服务只监听本机，退出播放器即关闭。
+## 视频搜索与登录
 
-| 路径 | 用法 |
-| --- | --- |
-| `GET /v1/search?q=...` | 传入歌名、歌手、BV 号或 B 站链接，获取候选音源。 |
-| `POST /v1/resolve` | 提交 JSON，例如 `{"bvid":"BV1BZbSzZEGT","page":1}`，获取曲目信息、临时播放 `url` 和过期时间 `expires_at`（Unix 秒）。 |
-| `GET /v1/audio/…` | 从返回的临时 URL 读取音频，支持单段 HTTP `Range`，可用于进度拖动。过期后重新调用 `resolve`。 |
+默认用哔哩哔哩网页搜索。在设置中点击「登录 B 站」，在官方页面完成登录，关闭网页后点「刷新状态」。叠音使用独立持久会话，搜索窗口与登录窗口共享登录状态。需要退出时点「清除登录」。不会导入其他浏览器的 Cookie。
 
-搜索和解析请求使用 `Authorization: Bearer <令牌>`。临时播放链接自身即可访问对应音频。其他应用需要调用这些接口，并把返回的链接交给自己的播放器。PowerShell 示例：
+网页登录只用于搜索。自动匹配会直接解析并播放 B 站视频的 DASH 音频流，也可使用已有缓存、文件名含 BV 号的本地媒体，或设置中指定的授权媒体库。搜索结果会显示播放量，用于按所选搜索规则排序和择优。媒体库按 GET /resolve?id=BV号&page=1 返回包含 url 的 JSON，只接收视频编号和分 P，不接收登录信息。缺少可用音轨时原播放器继续播放。
 
-```powershell
-$base = 'http://127.0.0.1:17864'
-$token = (Get-Content "$env:LOCALAPPDATA\CloudMusicBiu\local-api.token" -Raw).Trim()
-$headers = @{ Authorization = "Bearer $token" }
-$query = [uri]::EscapeDataString('晴天 周杰伦')
-$tracks = (Invoke-RestMethod "$base/v1/search?q=$query" -Headers $headers).tracks
-$tracks | Select-Object bvid, page, title, author
-# 从候选中选定版本后，传入该版本的 BV 号和分集。
-$body = @{ bvid = 'BV1BZbSzZEGT'; page = 1 } | ConvertTo-Json
-$audio = Invoke-RestMethod "$base/v1/resolve" -Method Post -Headers $headers -ContentType 'application/json' -Body $body
-$audio.url
-```
+## 外部搜索
 
-QQ 音乐、酷狗音乐的歌单导入是后续计划。导入时可读取歌名和歌手，再通过同一套搜索和解析流程匹配 B 站版本。
+在设置中填写服务名和根地址。支持本机 HTTP 和远程 HTTPS。搜索服务由用户独立运行。可以添加多个服务，在顶部选择来源。
 
-## 从源码构建
+- GET /search?q=关键词 返回 {"tracks":[{"id":"song1","title":"歌曲","artist":"歌手","duration":210}]}。时长以秒为单位。
+- GET /resolve?id=song1 返回 {"url":"https://example.org/video.mp4"}。固定链接也可直接写在搜索结果的 url 中。
+- 在设置中选择跟随时使用的服务，网易云导入的歌曲也会使用此来源匹配。有多个版本时，名称和时长匹配可能出现偏差。
 
-准备 Windows x64、Python 3.12–3.14、Git、Node.js 和 pnpm，在项目目录运行：
+## 本机接口
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\package-windows.ps1
-```
+在本机音频接口页启用服务并复制连接信息。也可以用 Dieyin.exe --api 启动，--api-port 指定端口，默认监听 127.0.0.1:17864。以下请求均需 Authorization: Bearer <令牌>。
 
-`setup.ps1` 构建固定提交的 Biu 副本，准备 Chromaprint 和进程采样组件。完成后可通过 `start.cmd` 启动源码版。`package-windows.ps1` 使用 PyInstaller 和 NSIS 生成 `dist/<版本>/BiuPlaylist-Setup-x64.exe`。免安装版在 `dist/<版本>/CloudMusicBiu`，移动时请保留整个文件夹。Biu 上游指定 Node.js 22.17.1。本机使用 Node.js 24 构建并验证。
+- GET /v1/search?q=关键词，返回当前服务或本地搜索结果和临时 id。
+- POST /v1/resolve，提交 {"id":"搜索结果编号"} 或 {"url":"媒体直链"}。响应的 url 可直接读取音频，支持 Range，30 分钟后过期。
+- POST /v1/play，提交 {"url":"媒体直链","title":"歌曲名"}，由叠音播放。跟随网易云时会拒绝外部接管。
 
-B 站搜索、音源解析和播放由 [Biu](https://github.com/wood3n/biu) 提供。Biu 上游采用 [PolyForm Noncommercial 1.0.0](https://github.com/wood3n/biu/blob/7d499206f6b19876c2f2fd2a84580b1cee683101/LICENSE)。Required Notice: Copyright (c) 2022–2025 wood3n
+## 构建
 
-桌面界面使用 [PySide6](https://doc.qt.io/qtforpython-6/)。音频指纹使用 [Chromaprint](https://acoustid.org/chromaprint)，进程采样使用 [Windows Application Loopback](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ne-audioclientactivationparams-process_loopback_mode)。
+使用 Windows x64、Python 3.12–3.14、Node.js 24 和 npm。在项目目录运行 setup.ps1 准备依赖，start.cmd 启动源码版，package-windows.ps1 生成免安装版和安装程序。桌面使用 Electron、React、TypeScript、Motion 和 Tailwind。音频处理使用 imageio-ffmpeg 提供的 FFmpeg 及 Chromaprint。
+
+## 第三方代码与许可
+
+叠音的 [音频播放控制](ui/window.cjs) 复用并修改了 [wood3n/Biu 的 src/store/play-list.ts](https://github.com/wood3n/biu/blob/7d499206f6b19876c2f2fd2a84580b1cee683101/src/store/play-list.ts#L200-L253)，包括音频元素初始化、系统媒体播放状态与进度同步。叠音将这些逻辑接入 Electron 播放窗口，并补充了时长校验、曲目信息和停止时的状态清理。当前版本的网页搜索与授权媒体库由叠音单独实现。
+
+Biu 相关代码遵循 [PolyForm Noncommercial License 1.0.0](LICENSE-Biu.md)。分发时请保留许可与以下声明，商业使用需另行取得授权。
+
+Required Notice: Copyright (c) 2022–2025 wood3n

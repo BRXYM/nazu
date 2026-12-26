@@ -38,6 +38,12 @@ class Track:
     state: str
     duration: float
     position: float | None
+    restricted: bool = False
+    can_play: bool = True
+    can_pause: bool = False
+    can_next: bool = False
+    can_previous: bool = False
+    can_seek: bool = False
 
     @property
     def key(self):
@@ -57,6 +63,12 @@ class CloudMusic:
     def matches(self, source):
         if self.source_override:
             return source.casefold() == self.source_override.casefold()
+        if re.search(r'(?i)(?:^|[.!_\\/])(qqmusic|kugou|kuwo|kwmusic|spotify|applemusic|zunemusic|foobar2000|aimp)(?:$|[.!_])', source):
+            return True
+        return self.is_netease(source)
+
+    @staticmethod
+    def is_netease(source):
         return bool(re.search(r'(?:^|[.\\/!_])(?:cloudmusic(?:\.exe)?|neteasecloudmusic)(?:$|[.!_])',
                               source, re.IGNORECASE))
 
@@ -64,28 +76,57 @@ class CloudMusic:
         props = await session.try_get_media_properties_async()
         if not props.title.strip():
             return None
-        state = session.get_playback_info().playback_status
+        info = session.get_playback_info()
+        state = info.playback_status
+        marker = r'(?:会员专享|仅限会员|开通会员后播放|VIP专享|仅供试听|试听中|试听结束|会员试听|仅可试听)'
+        title = re.sub(r'\s*[【\[(（]' + marker + r'[】\])）]\s*', '', props.title, flags=re.I).strip()
+        restricted = title != props.title.strip() or bool(re.fullmatch(
+            marker, (getattr(props, 'subtitle', '') or '').strip(), re.I))
+        if not title:
+            return None
         timeline = session.get_timeline_properties()
-        duration = (timeline.end_time - timeline.start_time).total_seconds()
+        duration = (max(timeline.end_time, timeline.max_seek_time) - timeline.start_time).total_seconds()
         position = None
-        if duration > 0 and timeline.last_updated_time.year > 2000:
+        if timeline.last_updated_time.year > 2000 and (duration > 0 or timeline.position > timeline.start_time):
             position = (timeline.position - timeline.start_time).total_seconds()
             if state == PlaybackStatus.PLAYING:
-                position += max(0, (datetime.now(timezone.utc) - timeline.last_updated_time).total_seconds())
-            position = max(0, min(duration, position))
-        return Track(session.source_app_user_model_id, props.title.strip(), props.artist.strip(),
-                     props.album_title.strip(), state.name.lower(), max(0, duration), position)
+                position += max(0, (datetime.now(timezone.utc) - timeline.last_updated_time).total_seconds()) * (info.playback_rate or 1)
+            position = max(0, min(duration, position) if duration > 0 else position)
+        controls = info.controls
+        return Track(session.source_app_user_model_id, title, props.artist.strip(),
+                     props.album_title.strip(), state.name.lower(), max(0, duration), position, restricted,
+                     controls.is_play_enabled, controls.is_pause_enabled, controls.is_next_enabled,
+                     controls.is_previous_enabled, controls.is_playback_position_enabled)
+
+    async def artwork(self, track):
+        from winrt.windows.storage.streams import Buffer, InputStreamOptions
+        for session in await self.sessions():
+            if session.source_app_user_model_id != track.source:
+                continue
+            props = await session.try_get_media_properties_async()
+            if not props.thumbnail or track.title not in props.title or track.artist != props.artist.strip():
+                continue
+            stream = await props.thumbnail.open_read_async()
+            try:
+                if 0 < stream.size <= 4_000_000:
+                    return bytes(await stream.read_async(Buffer(stream.size), stream.size, InputStreamOptions.NONE))
+            finally:
+                stream.close()
+        return None
 
     async def current(self):
         matches = []
-        for session in await self.sessions():
+        sessions = await self.sessions()
+        active = self.manager.get_current_session()
+        active_id = active.source_app_user_model_id if active else None
+        for session in sessions:
             if self.matches(session.source_app_user_model_id):
                 track = await self.read_session(session)
                 if track:
                     matches.append(track)
-        return max(matches, key=lambda track: track.state == 'playing', default=None)
+        return max(matches, key=lambda track: (track.state == 'playing', track.source == active_id), default=None)
 
-    async def control(self, track, action, states=None):
+    async def control(self, track, action, states=None, position=None):
         for session in await self.sessions():
             if session.source_app_user_model_id != track.source:
                 continue
@@ -93,7 +134,13 @@ class CloudMusic:
             if not fresh or fresh.key != track.key or (states and fresh.state not in states):
                 continue
             playback = session.get_playback_info().controls
+            if action == 'seek':
+                if not playback.is_playback_position_enabled or not 0 <= position <= fresh.duration:
+                    return False
+                start = session.get_timeline_properties().start_time.total_seconds()
+                return bool(await session.try_change_playback_position_async(round((start + position) * 10_000_000)))
             enabled, callback = {
+                'previous': (playback.is_previous_enabled, session.try_skip_previous_async),
                 'pause': (playback.is_pause_enabled, session.try_pause_async),
                 'play': (playback.is_play_enabled, session.try_play_async),
                 'next': (playback.is_next_enabled, session.try_skip_next_async),
@@ -108,8 +155,6 @@ class Song:
     title: str
     duration: float
     vip: bool
-    preview_url: str = ''
-    preview_offset: float = 0.0
 
 
 class NeteaseCatalog:
@@ -173,14 +218,5 @@ class NeteaseCatalog:
         # Fee 8 can be free at standard quality. A region block is also distinct from a VIP requirement.
         if priv['fee'] != 1:
             return song
-        urls = await self.request('song/enhance/player/url/v1',
-                                  {'ids': f'[{song.id}]', 'level': 'standard', 'encodeType': 'mp3'})
-        stream = next((entry for entry in urls.get('data', []) if entry.get('id') == song.id), {})
-        trial = stream.get('freeTrialInfo') or {}
-        if stream.get('url') and stream.get('code') == 200 and not trial:
-            return song
-        vip = bool(trial) or (stream.get('code') == -110 and stream.get('fee') == 1)
-        if not vip:
-            return None
-        preview_url = (stream.get('url') or '') if trial else ''
-        return Song(song.id, song.title, song.duration, True, preview_url, float(trial.get('start', 0) or 0))
+        # Catalog metadata alone does not establish the desktop user's entitlement.
+        return Song(song.id, song.title, song.duration, True)

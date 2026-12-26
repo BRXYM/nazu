@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 if not exist ".venv\Scripts\pythonw.exe" goto setup
-if not exist ".runtime\biu\dist\web\index.html" goto setup
+if not exist "ui\dist\index.html" goto setup
 start "" "%~dp0.venv\Scripts\pythonw.exe" "%~dp0main.py"
 exit /b 0
 

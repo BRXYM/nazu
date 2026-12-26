@@ -7,8 +7,8 @@ $images = foreach ($size in $sizes) {
     $drawing = [Drawing.Graphics]::FromImage($art)
     $drawing.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $drawing.ScaleTransform($size / 256.0, $size / 256.0)
-    $background = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(104, 63, 201))
-    $accent = [Drawing.Pen]::new([Drawing.Color]::White, 14)
+    $background = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(94, 80, 217))
+    $accent = [Drawing.Pen]::new([Drawing.Color]::White, 23)
     $accent.StartCap = $accent.EndCap = [Drawing.Drawing2D.LineCap]::Round
     $shape = [Drawing.Drawing2D.GraphicsPath]::new()
     $shape.AddArc(6, 6, 88, 88, 180, 90)
@@ -17,11 +17,13 @@ $images = foreach ($size in $sizes) {
     $shape.AddArc(6, 162, 88, 88, 90, 90)
     $shape.CloseFigure()
     $drawing.FillPath($background, $shape)
-    $drawing.DrawLine($accent, 103, 156, 103, 86)
-    $drawing.DrawLine($accent, 167, 136, 167, 67)
-    $drawing.DrawLine($accent, 103, 86, 167, 67)
-    $drawing.FillEllipse([Drawing.Brushes]::White, 67, 137, 43, 34)
-    $drawing.FillEllipse([Drawing.Brushes]::White, 131, 118, 43, 34)
+    $accent.Color = [Drawing.Color]::FromArgb(129, 239, 216)
+    $drawing.DrawBezier($accent, 48, 158, 100, 257, 152, 31, 208, 127)
+    $accent.Color = [Drawing.Color]::White
+    $drawing.DrawBezier($accent, 48, 132, 124, -30, 128, 270, 208, 104)
+    if ($size -eq 256) {
+        $art.Save((Join-Path $PSScriptRoot '..\ui\public\assets\mark.png'), [Drawing.Imaging.ImageFormat]::Png)
+    }
     $buffer = [IO.MemoryStream]::new()
     $art.Save($buffer, [Drawing.Imaging.ImageFormat]::Png)
     ,$buffer.ToArray()

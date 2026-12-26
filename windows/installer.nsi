@@ -1,8 +1,7 @@
 Unicode true
 !include MUI2.nsh
 
-!define PRODUCT "自选歌单"
-!define VERSION "2.1.0"
+!define PRODUCT "叠音"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CloudMusicBiu"
 
 Name "${PRODUCT}"
@@ -11,15 +10,15 @@ InstallDir "$LOCALAPPDATA\Programs\CloudMusicBiu"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
-VIProductVersion "2.1.0.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${PRODUCT}"
 VIAddVersionKey /LANG=2052 "FileDescription" "${PRODUCT} 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
 
 !define MUI_ICON "${APP_FILES}\runtime\app.ico"
 !define MUI_UNICON "${APP_FILES}\runtime\app.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\CloudMusicBiu.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "启动自选歌单"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Dieyin.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "启动叠音"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -46,12 +45,16 @@ Section "安装"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File /r "${APP_FILES}\*"
+  IfFileExists "$INSTDIR\runtime\biu\resources\app\.electron\main.mjs" 0 +2
+  RMDir /r "$INSTDIR\runtime\biu"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   Delete "$SMPROGRAMS\网易云 × Biu.lnk"
-  CreateShortcut "$SMPROGRAMS\自选歌单.lnk" "$INSTDIR\CloudMusicBiu.exe"
+  Delete "$SMPROGRAMS\自选歌单.lnk"
+  Delete "$INSTDIR\CloudMusicBiu.exe"
+  CreateShortcut "$SMPROGRAMS\叠音.lnk" "$INSTDIR\Dieyin.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\CloudMusicBiu.exe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Dieyin.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
@@ -61,10 +64,11 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
   SetOutPath "$LOCALAPPDATA"
-  Delete "$SMPROGRAMS\自选歌单.lnk"
+  Delete "$SMPROGRAMS\叠音.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
-  Delete "$INSTDIR\CloudMusicBiu.exe"
+  Delete "$INSTDIR\Dieyin.exe"
   Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\LICENSE-Biu.md"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR\_internal"
   RMDir /r "$INSTDIR\runtime"

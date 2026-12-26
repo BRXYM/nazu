@@ -3,12 +3,14 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import tempfile
+import time
 from urllib.parse import urlsplit
 
+import httpx
 import psutil
 
 from netease import NETEASE
-from sources import BILIBILI, CREATE_NO_WINDOW, PACKAGED, RUNTIME, USER_AGENT
+from sources import CREATE_NO_WINDOW, PACKAGED, RUNTIME, USER_AGENT
 
 
 FRAME_SECONDS = 4096 / 11025 / 3
@@ -95,6 +97,8 @@ class Fingerprinter:
             return []
         with tempfile.TemporaryDirectory(prefix='cloudmusic-fingerprint-') as directory:
             target = Path(directory) / 'sample.wav'
+            self.sample_start = time.monotonic()
+            self.sample_position = current.position
             record = asyncio.create_task(run_process([capture, pid, '14', target], 21))
             try:
                 while not record.done():
@@ -114,13 +118,14 @@ class Fingerprinter:
     async def remote(self, url, source):
         parsed = urlsplit(url)
         host = (parsed.hostname or '').lower()
-        suffixes = ('.music.126.net', '.music.163.com', '.126.net') if source == 'netease' else (
-            '.bilivideo.com', '.bilivideo.cn', '.bilibili.com', '.hdslb.com')
-        if parsed.scheme not in {'https', 'http'} or parsed.username or not host.endswith(suffixes):
+        suffixes = ('.music.126.net', '.music.163.com', '.126.net')
+        if parsed.scheme not in {'https', 'http'} or parsed.username or (source != 'external' and not host.endswith(suffixes)):
             return []
-        limit = 1_500_000 if source == 'bili' else 520_000
-        headers = {'Referer': BILIBILI if source == 'bili' else NETEASE,
+        limit = 1_500_000 if source == 'external' else 520_000
+        headers = {'Referer': NETEASE,
                    'User-Agent': USER_AGENT, 'Range': f'bytes=0-{limit - 1}', 'Accept-Encoding': 'identity'}
+        if source == 'external':
+            headers.pop('Referer')
         with tempfile.TemporaryDirectory(prefix='cloudmusic-fingerprint-') as directory:
             target = Path(directory) / 'sample.audio'
             async with self.client.stream('GET', url, headers=headers, follow_redirects=False) as response:
@@ -132,4 +137,31 @@ class Fingerprinter:
                         sample.write(chunk[:remaining])
                         if len(chunk) >= remaining:
                             break
-            return await self.file(target, 75 if source == 'bili' else 14)
+            return await self.file(target, 75 if source == 'external' else 14)
+
+    async def remote_audio(self, url):
+        parsed = urlsplit(url)
+        host = (parsed.hostname or '').lower()
+        if (parsed.scheme != 'https' or parsed.username is not None or
+                not host.endswith(('.bilivideo.com', '.bilivideo.cn', '.hdslb.com'))):
+            raise ValueError('B 站音轨地址无效')
+        limit = 64 * 1024 * 1024
+        headers = {'Referer': 'https://www.bilibili.com/', 'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity'}
+        with tempfile.TemporaryDirectory(prefix='cloudmusic-fingerprint-') as directory:
+            target = Path(directory) / 'audio.m4a'
+            try:
+                async with self.client.stream('GET', url, timeout=30, follow_redirects=True, headers=headers) as response:
+                    if response.status_code not in (200, 206):
+                        raise RuntimeError('B 站音轨下载失败')
+                    size = 0
+                    with target.open('wb') as output:
+                        async for chunk in response.aiter_bytes(262144):
+                            size += len(chunk)
+                            if size > limit:
+                                raise RuntimeError('B 站音轨文件过大')
+                            output.write(chunk)
+            except httpx.HTTPError as error:
+                raise RuntimeError('B 站音轨下载失败') from error
+            if target.stat().st_size < 128:
+                raise RuntimeError('B 站音轨为空')
+            return await self.file(target, 0)

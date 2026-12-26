@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import AsyncMock
 
-from library import Library, Song, video_reference
+from library import Library, Song
 from player import Playback, Player
 
 
@@ -30,13 +30,6 @@ class LibraryTests(unittest.TestCase):
             reopened.delete(playlist)
             self.assertIsNone(Library(path).get(playlist.id))
 
-    def test_bili_reference_handles_pages_and_ignores_unrelated_hosts(self):
-        self.assertEqual(video_reference(A.bvid), (A.bvid, 1))
-        self.assertEqual(video_reference(f'https://www.bilibili.com/video/{A.bvid}/?p=4'), (A.bvid, 4))
-        self.assertIsNone(video_reference(f'https://elsewhere.test/video/{A.bvid}'))
-        with self.assertRaises(ValueError):
-            video_reference(f'https://www.bilibili.com/video/{A.bvid}/?p=-1')
-
 
 class QueueTests(unittest.IsolatedAsyncioTestCase):
     async def test_end_of_song_starts_the_next_available_audio(self):
@@ -44,8 +37,8 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         player = Player(lambda kind, value: events.append((kind, value)))
         player.playlist, player.songs, player.index = '早班', (A, B, C), 0
         player.playback = Playback(song=A, state='playing', duration=90)
-        player.biu.child = type('Running', (), {'poll': lambda _: None})()
-        player.biu.call = AsyncMock(return_value={'state': 'ended', 'duration': 90})
+        player.engine.child = type('Running', (), {'poll': lambda _: None})()
+        player.engine.call = AsyncMock(return_value={'state': 'ended', 'duration': 90})
         player.start_track = AsyncMock(side_effect=[RuntimeError('removed'), None])
         await player.poll()
         self.assertEqual(player.start_track.await_args.args, ('早班', (A, B, C), 2))

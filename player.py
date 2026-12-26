@@ -1,14 +1,18 @@
+from engine import Engine
 import asyncio
 from dataclasses import dataclass, replace
 import logging
-from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from artwork import video_cover
+from audio_cache import AudioCache, play_stream
+from providers import Sources
+from external import direct_song
 from controller import Controller
-from library import SHORT_HOSTS, Song, video_reference
+from library import Song
 from local_api import LocalAudioAPI, local_token
-from sources import BILIBILI, Biu, DATA_DIR, USER_AGENT
+from sources import DATA_DIR
 
 
 LOG = logging.getLogger(__name__)
@@ -21,16 +25,22 @@ class Playback:
     state: str = 'idle'
     position: float = 0
     duration: float = 0
+    local: bool = False
+    provider: str = ""
 
 
 class Player:
     def __init__(self, post, source_id=None):
         self.post = post
-        self.biu = Biu()
+        self.engine = Engine()
+        self.sources = Sources(self)
         self.lock = asyncio.Lock()
         self.api_lock = asyncio.Lock()
         self.api = None
         self.source_id = source_id
+        self.auto_replace = True
+        self.search_rule = 'balanced'
+        self.preferred_uploaders = []
         self.follow = None
         self.follow_task = None
         self.quit = asyncio.Event()
@@ -39,12 +49,14 @@ class Player:
         self.playlist = ''
         self.index = -1
         self.playback = Playback()
+        self.cover_path = None
         self.volume = 0.5
         self.repeat = False
 
     async def run(self, api_port=None):
         async with httpx.AsyncClient(timeout=8) as client:
             self.client = client
+            self.cache = AudioCache(client, lambda message: self.post("notice", message))
             try:
                 if api_port is not None:
                     await self.configure_api(True, api_port)
@@ -69,53 +81,45 @@ class Player:
                 await self.stop_follow()
                 if self.api:
                     await self.api.close()
-                await self.biu.close()
+                await self.cache.close()
+                await self.engine.close()
 
     def update(self, **fields):
         self.playback = replace(self.playback, **fields)
         self.post('playback', self.playback)
 
-    async def video_link(self, query):
-        direct = video_reference(query)
-        if direct:
-            return direct
-        if query.split('/')[0] in SHORT_HOSTS:
-            query = 'https://' + query
-        url = urlsplit(query)
-        if url.scheme not in {'http', 'https'}:
-            return None
-        for _ in range(4):
-            if url.hostname not in SHORT_HOSTS or url.username or url.port not in {None, 80, 443}:
-                break
-            current = url._replace(scheme='https', fragment='').geturl()
-            async with self.client.stream('GET', current, headers={'User-Agent': USER_AGENT, 'Referer': BILIBILI},
-                                          follow_redirects=False) as response:
-                redirects = response.headers.get('Location')
-                if not response.is_redirect or not redirects:
-                    break
-            next_url = urljoin(current, redirects)
-            direct = video_reference(next_url)
-            if direct:
-                return direct
-            url = urlsplit(next_url)
-        raise ValueError('请输入 B 站视频链接或 BV 号')
-
     async def find_tracks(self, text):
-        reference = await self.video_link(text)
-        if reference:
-            bvid, page = reference
-            results = await self.biu.call('inspect', bvid=bvid, timeout=14)
-            songs = [Song.from_result(row) for row in results]
-            index = next((i for i, song in enumerate(songs) if song.page == page), None)
-            if index is None:
-                raise ValueError('这个视频没有所选分集')
-            return songs, index
-        results = await self.biu.search(text, self.client)
-        songs = {song.key: song for song in map(Song.from_result, results)}
-        return list(songs.values()), 0
+        if text.startswith(('http://', 'https://')):
+            return await self.sources.direct.search(text)
+        return await self.sources.preferred.search(text)
 
-    async def resolve_track(self, bvid, page):
-        return await self.biu.call('resolve', bvid=bvid, page=page, timeout=24)
+    async def prepare(self, song):
+        cached = self.cache.cached(song)
+        if cached:
+            return cached
+        if song.bvid:
+            stream = await self.sources.get('bilibili').resolve(song)
+            if stream.get('direct'):
+                return stream
+            return await self.cache.prepare(song, stream)
+        stream = await self.sources.get(song.source).resolve(song)
+        if 'cache_key' in stream or stream.get('bvid'):
+            return stream
+        if 'path' in stream and stream['path'].suffix.lower() in {'.wav', '.mp3', '.flac', '.ogg', '.opus', '.m4a'}:
+            return stream
+        return await self.cache.prepare(song, stream)
+
+    async def resolve_track(self, song):
+        return await self.prepare(song)
+
+    async def play_incoming(self, data):
+        song = direct_song(data['url'], data.get('title'), data.get('artist', ''))
+        async with self.lock:
+            if self.follow and not self.follow.owned and not self.follow.track:
+                await self.stop_follow()
+            if self.follow or self.quit.is_set():
+                raise RuntimeError('播放器当前不可用')
+            await self.start_track('外部播放', (song,), 0)
 
     async def configure_api(self, enabled, port):
         async with self.api_lock:
@@ -125,7 +129,7 @@ class Player:
                     await api.close()
                 elif enabled and not self.api:
                     token = local_token(DATA_DIR / 'local-api.token')
-                    api = LocalAudioAPI(self.client, self.find_tracks, self.resolve_track, token, port)
+                    api = LocalAudioAPI(self.client, self.find_tracks, self.resolve_track, token, port, play=self.play_incoming)
                     await api.start()
                     self.api = api
             except OSError as error:
@@ -148,11 +152,16 @@ class Player:
             return
         if self.follow:
             return
-        if self.biu.child and self.biu.child.poll() is None:
-            await self.biu.call('stop', timeout=4)
+        if self.engine.child and self.engine.child.poll() is None:
+            await self.engine.call('stop', timeout=4)
+        self.cover_path = None
+        self.post("cover", "")
         self.songs, self.playlist, self.index = (), '', -1
         self.update(song=None, playlist='', state='idle', position=0, duration=0)
-        self.follow = Controller(lambda kind, value: self.post('follow-' + kind, value), self.source_id, self.biu)
+        self.follow = Controller(lambda kind, value: self.post('follow-' + kind, value), self.source_id, self.engine, self.cache, self.sources)
+        self.follow.auto_replace = self.auto_replace
+        self.follow.rank_rule = self.search_rule
+        self.follow.preferred_uploaders = list(self.preferred_uploaders)
         self.follow_task = asyncio.create_task(self.follow.run())
         self.post('follow-state', True)
 
@@ -166,18 +175,25 @@ class Player:
 
     async def start_track(self, playlist, songs, index):
         track = songs[index]
-        stream = await self.resolve_track(track.bvid, track.page)
+        stream = await self.prepare(track)
         try:
-            await self.biu.call('volume', volume=self.volume, timeout=4)
-            state = await self.biu.call('play', id=stream['id'], timeout=13)
+            await self.engine.call('volume', volume=self.volume, timeout=4)
+            state = await play_stream(self.engine, stream)
+            if state == 'playing' and track.source == 'netease':
+                from netease import Track
+                identity = Track('playlist', track.title, track.author, 'playlist:' + track.source_id, 'playing', track.duration, None)
+                self.cache.save(stream, identity, int(track.source_id))
             if state != 'playing':
                 raise RuntimeError('音源未能开始播放')
         except (OSError, RuntimeError):
             self.update(state='error')
             raise
+        self.cover_path = stream.get('path')
+        self.post('cover', video_cover(stream.get('cover')))
         self.playlist, self.songs, self.index = playlist, songs, index
         self.update(song=track, playlist=playlist, state='playing', position=0,
-                    duration=stream['duration'] or track.duration)
+                    duration=stream['duration'] or track.duration, local='path' in stream,
+                    provider=self.sources.describe().get(track.source, {}).get('name', '本地音频'))
         self.post('notice', f'正在播放 · {track.title[:56]}')
 
     async def advance(self, shift, automatic=False):
@@ -198,7 +214,7 @@ class Player:
             try:
                 await self.start_track(self.playlist, self.songs, target)
                 return
-            except (OSError, RuntimeError) as error:
+            except (OSError, RuntimeError, ValueError, httpx.HTTPError) as error:
                 if not automatic:
                     raise
                 LOG.warning('Skipped %s: %s', self.songs[target].bvid, error)
@@ -209,9 +225,9 @@ class Player:
 
     async def poll(self):
         try:
-            if not self.biu.child or self.biu.child.poll() is not None:
-                raise RuntimeError('Biu 已关闭')
-            info = await self.biu.call('status', timeout=3)
+            if not self.engine.child or self.engine.child.poll() is not None:
+                raise RuntimeError('叠音 已关闭')
+            info = await self.engine.call('status', timeout=3)
             if info['state'] == 'ended':
                 self.update(state='ended', position=info['duration'] or self.playback.duration)
                 await self.advance(1, automatic=True)
@@ -233,6 +249,10 @@ class Player:
         task = asyncio.current_task()
         self.tasks.add(task)
         try:
+            if name == 'folder':
+                self.cache.change(args[0])
+                self.post('folder', str(self.cache.folder))
+                return
             if name == 'search':
                 self.post('results', await self.find_tracks(args[0]))
                 return
@@ -246,6 +266,8 @@ class Player:
                 if name == 'follow-command':
                     await self.follow_command(*args)
                     return
+                if name == 'play' and self.follow and not self.follow.owned:
+                    await self.stop_follow()
                 if self.follow and name in {'play', 'step', 'toggle', 'seek'}:
                     self.post('notice', '正在跟随网易云。暂停跟随后可以播放自选歌单。')
                     return
@@ -256,21 +278,21 @@ class Player:
                         await self.advance(args[0])
                     case 'toggle':
                         if self.playback.state in {'playing', 'paused'}:
-                            await self.biu.call('toggle', timeout=5)
+                            await self.engine.call('toggle', timeout=5)
                         elif self.index >= 0:
                             await self.start_track(self.playlist, self.songs, self.index)
                     case 'seek':
                         if self.playback.state in {'playing', 'paused'}:
-                            await self.biu.call('seek', position=args[0], timeout=4)
+                            await self.engine.call('seek', position=args[0], timeout=4)
                     case 'repeat':
                         self.repeat = args[0]
                     case 'volume':
                         self.volume = args[0]
                         if self.playback.state in {'playing', 'paused'} or (self.follow and self.follow.owned):
-                            await self.biu.call('volume', volume=self.volume, timeout=4)
+                            await self.engine.call('volume', volume=self.volume, timeout=4)
         except (httpx.HTTPError, KeyError, OSError, RuntimeError, ValueError) as error:
             LOG.warning('%s: %s', name, error)
-            message = str(error) if not isinstance(error, httpx.HTTPError) else 'B 站当前无法访问，请稍后重试'
+            message = str(error) if not isinstance(error, httpx.HTTPError) else '音源当前无法访问，请稍后重试'
             self.post('search-error' if name == 'search' else 'notice', message)
             if name == 'follow':
                 self.post('follow-state', self.follow is not None)

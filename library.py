@@ -1,32 +1,11 @@
 from dataclasses import asdict, dataclass, replace
-import json
+from storage import read_data, write_data
 from pathlib import Path
 import re
-from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 
 BVID = re.compile(r'BV[a-zA-Z0-9]{10}')
-VIDEO_HOSTS = {'www.bilibili.com', 'bilibili.com', 'm.bilibili.com'}
-SHORT_HOSTS = {'b23.tv', 'bili2233.cn'}
-
-
-def video_reference(value):
-    query = value.strip()
-    if BVID.fullmatch(query):
-        return query, 1
-    url = urlsplit(query)
-    if not url.scheme and query.split('/')[0] in VIDEO_HOSTS | SHORT_HOSTS:
-        url = urlsplit('https://' + query)
-    if url.scheme not in {'http', 'https'} or url.username or url.hostname not in VIDEO_HOSTS:
-        return None
-    match = re.fullmatch(r'/video/(BV[a-zA-Z0-9]{10})/?', url.path)
-    if not match:
-        return None
-    page = parse_qs(url.query).get('p', ['1'])[0]
-    if not re.fullmatch(r'[1-9][0-9]{0,3}', page):
-        raise ValueError('B 站分集编号无效')
-    return match[1], int(page)
 
 
 def duration_seconds(value):
@@ -46,15 +25,27 @@ class Song:
     author: str = ''
     duration: int = 0
     page: int = 1
+    source: str = "bilibili"
+    source_id: str = ""
+    media_url: str = ""
+    refreshable: bool = False
+    play: int = 0
 
     @property
     def key(self):
+        if self.source != 'bilibili':
+            return self.source, self.source_id
         return self.bvid, self.page
 
     @classmethod
     def from_result(cls, result):
+        try:
+            play = max(0, int(float(result.get('play', 0))))
+        except (ValueError, TypeError):
+            play = 0
         return cls(result['bvid'], result.get('title') or result['bvid'], result.get('author') or '',
-                   duration_seconds(result.get('duration', 0)), int(result.get('page', 1)))
+                   duration_seconds(result.get('duration', 0)), int(result.get('page', 1)),
+                   play=play)
 
 
 @dataclass(frozen=True)
@@ -67,12 +58,14 @@ class Playlist:
 class Library:
     def __init__(self, path):
         self.path = Path(path)
-        if not self.path.exists():
+        data = read_data(self.path)
+        if data is None:
             self.playlists = (Playlist(uuid4().hex, '我的收藏'),)
             self._save(self.playlists)
             return
         try:
-            data = json.loads(self.path.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                raise ValueError('invalid format')
             if data['version'] != 1:
                 raise ValueError('unsupported version')
             self.playlists = tuple(Playlist(row['id'], row['name'], tuple(Song(**song) for song in row['songs']))
@@ -82,12 +75,13 @@ class Library:
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f'歌单文件无法读取：{self.path}') from error
 
+        if not self.path.with_suffix('.sqlite3').exists():
+            self._save(self.playlists)
+
     def _save(self, playlists):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
         data = {'version': 1, 'playlists': [asdict(playlist) for playlist in playlists]}
-        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        temporary.replace(self.path)
+        write_data(self.path, data)
         self.playlists = playlists
 
     def get(self, playlist_id):
