@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
-from storage import read_data, write_data
+from storage import atomic_write, read_data, write_data
 from library import BVID, Song
 from hashlib import sha256
 from dataclasses import asdict
@@ -16,25 +16,19 @@ DEFAULT_FOLDER = (APP_DIR if PACKAGED else ROOT) / 'AudioCache'
 SETTING = DATA_DIR / 'audio-folder.txt'
 
 
-def configured_folder():
+def configured_folder(settings=None):
     try:
+        value = settings.get('audioFolder') if settings is not None else ''
+        if value:
+            folder = Path(value)
+            if folder.is_absolute():
+                return folder
         folder = Path(SETTING.read_text(encoding='utf8').strip())
         if folder.is_absolute():
             return folder
     except (OSError, ValueError):
         pass
     return DEFAULT_FOLDER
-
-
-def atomic_write(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, delete=False, mode='w', encoding='utf8') as output:
-        temporary = Path(output.name)
-        output.write(text)
-    try:
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def read_index(folder):
@@ -54,10 +48,11 @@ def cloud_key(track):
 
 
 class AudioCache:
-    def __init__(self, client, notify, folder=None):
+    def __init__(self, client, notify, folder=None, settings=None):
         self.client = client
         self.notify = notify
-        self.folder = folder or configured_folder()
+        self.settings = settings
+        self.folder = folder or configured_folder(settings)
         self.pending = {}
         self.slots = asyncio.Semaphore(2)
 
@@ -69,8 +64,12 @@ class AudioCache:
             pass
         if folder == DEFAULT_FOLDER:
             SETTING.unlink(missing_ok=True)
+            if self.settings is not None:
+                self.settings.update(audioFolder='')
         else:
             atomic_write(SETTING, str(folder))
+            if self.settings is not None:
+                self.settings.update(audioFolder=str(folder))
         self.folder = folder
 
     def find(self, bvid, page):

@@ -7,7 +7,7 @@ import wave
 from audio_cache import read_index
 from library import Library, Song
 from providers import Bilibili, LocalMusic
-from sources import migrate_data_dir, resolve_data_dir
+from sources import installation_mode, migrate_data_dir, resolve_data_dir
 from unittest.mock import AsyncMock, Mock
 
 
@@ -59,6 +59,16 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
             (app / 'portable.flag').write_text('portable', encoding='utf8')
             self.assertEqual(resolve_data_dir(app, True, base), app / 'data')
             self.assertEqual(resolve_data_dir(app, False, base), base / 'Sumi')
+
+    def test_installation_mode_distinguishes_development_installer_and_portable(self):
+        with TemporaryDirectory() as temp:
+            app = Path(temp) / 'Sumi'
+            app.mkdir()
+            self.assertEqual(installation_mode(app, False), 'development')
+            self.assertEqual(installation_mode(app, True), 'installed')
+            (app / 'portable.flag').write_text('portable', encoding='utf8')
+            self.assertEqual(installation_mode(app, True), 'portable')
+            self.assertEqual(installation_mode(app, False), 'development')
 
     def test_existing_data_directory_is_not_overwritten(self):
         with TemporaryDirectory() as temp:

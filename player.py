@@ -30,10 +30,11 @@ class Playback:
 
 
 class Player:
-    def __init__(self, post, source_id=None):
+    def __init__(self, post, source_id=None, settings=None):
         self.post = post
+        self.settings = settings
         self.engine = Engine()
-        self.sources = Sources(self)
+        self.sources = Sources(self, settings=settings)
         self.lock = asyncio.Lock()
         self.api_lock = asyncio.Lock()
         self.api = None
@@ -56,7 +57,8 @@ class Player:
     async def run(self, api_port=None):
         async with httpx.AsyncClient(timeout=8) as client:
             self.client = client
-            self.cache = AudioCache(client, lambda message: self.post("notice", message))
+            self.cache = AudioCache(client, lambda message: self.post("notice", message),
+                                    settings=self.settings)
             try:
                 if api_port is not None:
                     await self.configure_api(True, api_port)

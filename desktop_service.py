@@ -2,11 +2,17 @@ import asyncio
 from dataclasses import asdict, is_dataclass
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
-import httpx
+import platform
 import secrets
 import sqlite3
+import sys
+import time
+import zipfile
+
+import httpx
 
 from aiohttp import web
 
@@ -17,8 +23,14 @@ from external import SearchService
 from controller import RANK_RULES
 from favorites import collection, folders
 from player import Player
-from sources import DATA_DIR, ROOT, PACKAGED, RUNTIME
+from settings import SettingsStore, normalize_appearance
+from sources import DATA_DIR, LOG_DIR, ROOT, PACKAGED, RUNTIME, installation_mode
+import updates
 from uploaders import format_uploaders, matches_uploader, normalize_uploaders, uploader_profile
+from version import APP_VERSION
+
+
+LOG = logging.getLogger(__name__)
 
 
 def order_search_results(songs, preferred_uploaders=(), rule='balanced', follow=None, upstream=None):
@@ -43,42 +55,57 @@ def order_search_results(songs, preferred_uploaders=(), rule='balanced', follow=
 class DesktopService:
     def __init__(self, library, source_id=None):
         self.library = library
-        self.player = Player(self.event, source_id)
+        self.settings = SettingsStore(DATA_DIR / 'settings.json')
+        self.player = Player(self.event, source_id, settings=self.settings)
         self.token = secrets.token_urlsafe()
-        self.state = {'folder': str(configured_folder()), 'results': [], 'follow-candidates': []}
+        self.state = {'folder': str(configured_folder(self.settings)), 'results': [], 'follow-candidates': []}
         self.state['sources'] = self.player.sources.describe()
         self.state['musicFolder'] = str(self.player.sources.get('local').root or '')
         self.follow_setting = DATA_DIR / 'auto-follow.txt'
-        self.auto_follow = not self.follow_setting.exists() or self.follow_setting.read_text().strip() != '0'
+        self.auto_follow = self.settings.get('autoFollow')
         self.state['autoFollow'] = self.auto_follow
+        self.state['quitOnClose'] = self.settings.get('quitOnClose')
         self.replace_setting = DATA_DIR / 'auto-replace-vip.txt'
-        self.player.auto_replace = not self.replace_setting.exists() or self.replace_setting.read_text().strip() != '0'
+        self.player.auto_replace = self.settings.get('autoReplace')
         self.state['autoReplace'] = self.player.auto_replace
         self.rank_setting = DATA_DIR / 'search-rule.txt'
-        rank_rule = self.rank_setting.read_text(encoding='utf8').strip() if self.rank_setting.exists() else ''
-        self.player.search_rule = rank_rule if rank_rule in RANK_RULES else 'balanced'
+        self.player.search_rule = self.settings.get('searchRule')
+        if self.player.search_rule not in RANK_RULES:
+            self.player.search_rule = 'balanced'
         self.state['searchRule'] = self.player.search_rule
         self.uploader_setting = DATA_DIR / 'preferred-uploaders.txt'
-        try:
-            uploaders = normalize_uploaders(
-                self.uploader_setting.read_text(encoding='utf8')) if self.uploader_setting.exists() else []
-        except (OSError, ValueError):
-            uploaders = []
+        uploaders = self.settings.get('preferredUploaders') or []
         self.player.preferred_uploaders = uploaders
         self.state['preferredUploaders'] = uploaders
         self.preferences = DATA_DIR / 'appearance.json'
-        if self.preferences.exists():
-            try:
-                self.state['appearance'] = json.loads(self.preferences.read_text(encoding='utf8'))
-            except (OSError, ValueError):
-                pass
+        appearance = self.settings.get('appearance')
+        if appearance is not None:
+            self.state['appearance'] = appearance
         self.collections = {}
         sources = self.player.sources
         self.state['preferred'] = getattr(sources.preferred, 'key',
                                            'bilibili' if sources.preferred is sources.get('bilibili') else '')
         self.state['videoLibrary'] = getattr(sources.library_service, 'key', '')
+        self.state['installMode'] = installation_mode()
+        self.state['version'] = APP_VERSION
+        self.update_task = None
         self.revision = 0
         self.refresh()
+
+    def _remember(self, key, value):
+        """Save a normalized value to settings.json, and legacy files if present."""
+        store = getattr(self, 'settings', None)
+        if store is not None:
+            store.update(**{key: value})
+
+    async def notify(self, title, body):
+        engine = getattr(getattr(self, 'player', None), 'engine', None)
+        if engine is None or not hasattr(engine, 'call'):
+            return
+        try:
+            await engine.call('notify', timeout=4, title=title, body=body)
+        except (RuntimeError, OSError, TimeoutError, AttributeError):
+            pass
 
     def refresh(self):
         self.player.sources.get('local').imported = tuple(
@@ -153,6 +180,7 @@ class DesktopService:
             if value and value not in player.sources.services.items:
                 raise ValueError('媒体库不存在')
             atomic_write(player.sources.services.path.with_name('video-library.txt'), value)
+            self._remember('videoLibrary', value)
             self.event('videoLibrary', value)
             if player.follow and not player.follow.owned:
                 await player.follow.action('retry')
@@ -167,6 +195,7 @@ class DesktopService:
             if value not in RANK_RULES:
                 raise ValueError('未知搜索排序规则')
             atomic_write(self.rank_setting, value)
+            self._remember('searchRule', value)
             player.search_rule = value
             if player.follow:
                 player.follow.rank_rule = value
@@ -177,6 +206,7 @@ class DesktopService:
         if action == 'preferredUploaders':
             uploaders = normalize_uploaders(value)
             atomic_write(self.uploader_setting, format_uploaders(uploaders))
+            self._remember('preferredUploaders', uploaders)
             player.preferred_uploaders = uploaders
             if player.follow:
                 player.follow.preferred_uploaders = uploaders
@@ -203,6 +233,7 @@ class DesktopService:
                     self.event('preferred', '')
                 if self.state['videoLibrary'] == value:
                     atomic_write(registry.path.with_name('video-library.txt'), '')
+                    self._remember('videoLibrary', '')
                     self.event('videoLibrary', '')
                 registry.update(remove=value)
             self.event('sources', player.sources.describe())
@@ -223,11 +254,9 @@ class DesktopService:
             self.refresh()
             return
         if action == 'appearance':
-            if (value['background'] not in ('auto', 'video', 'audio', 'plain')
-                    or value['mode'] not in ('bars', 'line', 'off')
-                    or not 1 <= value['strength'] <= 100 or not 0 <= value['blur'] <= 60):
-                raise ValueError('无效的播放设置')
+            value = normalize_appearance(value)
             atomic_write(self.preferences, json.dumps(value))
+            self._remember('appearance', value)
             self.event('appearance', value)
             return
         if action == 'search':
@@ -255,6 +284,8 @@ class DesktopService:
                     if player.follow and not player.follow.owned:
                         await player.follow.action('retry')
                     self.event('notice', f'已导入 {count} 个音视频文件')
+                    if count:
+                        await self.notify('导入完成', f'已将 {count} 个音视频文件加入「{playlist.name}」')
             return
         if action == 'scan':
             local = player.sources.get('local')
@@ -268,6 +299,7 @@ class DesktopService:
             if player.follow and not player.follow.owned:
                 await player.follow.action('retry')
             self.event('notice', f'找到 {count} 首本地音乐')
+            await self.notify('扫描完成', f'在本地目录中找到 {count} 首音乐')
             return
         if action == 'create':
             self.library.create(value)
@@ -277,9 +309,17 @@ class DesktopService:
                 await player.action('folder', (chosen,))
             return
         elif action == 'open':
-            directory = configured_folder()
+            directory = configured_folder(getattr(self, 'settings', None))
             directory.mkdir(parents=True, exist_ok=True)
             os.startfile(directory)
+            return
+        elif action == 'diagnostics':
+            path = await asyncio.to_thread(self.build_diagnostics)
+            self.event('diagnostics', str(path))
+            self.event('notice', f'诊断包已保存：{path.name}')
+            return
+        elif action == 'checkUpdate':
+            await self.check_update(manual=True)
             return
         elif action == 'api':
             await player.action(action, (bool(value), self.api_port))
@@ -289,10 +329,15 @@ class DesktopService:
                 raise ValueError('自动替换开关需要布尔值')
             async with player.lock:
                 atomic_write(self.replace_setting, '1' if value else '0')
+                self._remember('autoReplace', value)
                 player.auto_replace = value
                 self.event('autoReplace', value)
                 if player.follow:
                     await player.follow.action('auto-replace', value)
+            return
+        elif action == 'quit-on-close':
+            self._remember('quitOnClose', value)
+            self.event('quitOnClose', self.settings.get('quitOnClose'))
             return
         elif action == 'follow-command':
             if value not in ('next', 'previous', 'seek', 'return', 'retry', 'search', 'toggle', 'select'):
@@ -314,6 +359,7 @@ class DesktopService:
                 self.auto_follow = bool(value)
                 self.event('autoFollow', self.auto_follow)
                 atomic_write(self.follow_setting, '1' if value else '0')
+                self._remember('autoFollow', self.auto_follow)
             await player.action(action, (value,))
             return
         elif not playlist:
@@ -344,6 +390,121 @@ class DesktopService:
             raise ValueError('未知操作')
         self.refresh()
 
+    def build_diagnostics(self):
+        """Create a privacy-conscious support archive with metadata and log tails."""
+        folder = DATA_DIR / 'diagnostics'
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        target = folder / f'Sumi-diagnostics-{stamp}.zip'
+        if target.exists():
+            target = folder / f'Sumi-diagnostics-{stamp}-{os.getpid()}.zip'
+        engine = getattr(getattr(self, 'player', None), 'engine', None)
+        child = getattr(engine, 'child', None)
+        try:
+            running = bool(child and child.poll() is None)
+        except (OSError, AttributeError):
+            running = False
+        info = {
+            'app': 'Sumi',
+            'version': APP_VERSION,
+            'installMode': installation_mode(),
+            'platform': platform.platform(),
+            'python': platform.python_version(),
+            'frozen': bool(getattr(sys, 'frozen', False)),
+            'packaged': bool(PACKAGED),
+            'dataDir': str(DATA_DIR),
+            'logDir': str(LOG_DIR),
+            'engineRunning': running,
+            'engineConnected': getattr(engine, 'socket', None) is not None,
+        }
+        settings = getattr(self, 'settings', None)
+        summary = {'available': settings is not None}
+        if settings is not None:
+            summary.update({
+                'version': settings.get('version'),
+                'quitOnClose': settings.get('quitOnClose'),
+                'autoFollow': bool(settings.get('autoFollow')),
+                'autoReplace': bool(settings.get('autoReplace')),
+                'searchRule': settings.get('searchRule'),
+                'preferredUploaderCount': len(settings.get('preferredUploaders') or []),
+                'customSearchServiceCount': len(settings.get('searchServices') or []),
+                'hasCustomMusicFolder': bool(settings.get('musicFolder')),
+                'hasCustomAudioFolder': bool(settings.get('audioFolder')),
+                'preferredSourceSet': settings.get('preferredSource') is not None,
+                'hasAppearance': settings.get('appearance') is not None,
+            })
+        logs = []
+        try:
+            for source in sorted(LOG_DIR.glob('*.log')):
+                if source.is_file() and source.name.lower() in ('playlist.log', 'desktop.log'):
+                    logs.append(source)
+        except OSError:
+            pass
+        with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('info.json', json.dumps(info, ensure_ascii=False, indent=2))
+            archive.writestr('settings-summary.json', json.dumps(summary, ensure_ascii=False, indent=2))
+            for source in logs:
+                try:
+                    data = source.read_bytes()
+                except OSError:
+                    continue
+                if len(data) > 1_500_000:
+                    data = data[-1_500_000:]
+                    archive.writestr(f'logs/{source.name}.tail', data)
+                else:
+                    archive.writestr(f'logs/{source.name}', data)
+        return target
+
+    @staticmethod
+    def _update_error_message(error):
+        if isinstance(error, httpx.TimeoutException):
+            return '检查更新超时，请检查网络后重试'
+        if isinstance(error, httpx.HTTPError):
+            return '无法连接更新服务器，请检查网络后重试'
+        text = str(error).strip()
+        return text if text else '检查更新失败，请稍后重试'
+
+    async def check_update(self, manual=False):
+        checked_at = time.time()
+        mode = installation_mode()
+        try:
+            client = getattr(getattr(self, 'player', None), 'client', None)
+            if client is not None:
+                payload = await updates.fetch_latest_release(client)
+            else:
+                async with httpx.AsyncClient(timeout=10) as temporary:
+                    payload = await updates.fetch_latest_release(temporary)
+            result = updates.summarize_release(payload, APP_VERSION, mode, checked_at)
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError, TypeError) as error:
+            LOG.warning('Update check failed: %s', error)
+            result = updates.error_result(self._update_error_message(error), APP_VERSION, mode, checked_at)
+        try:
+            self._remember('lastUpdateCheck', result['checkedAt'])
+        except (OSError, ValueError) as error:
+            LOG.warning('Could not record update check time: %s', error)
+        self.event('update', result)
+        if result['status'] == 'available':
+            self.event('notice', f"发现新版本 Sumi v{result['latestVersion']}，可在设置中查看")
+        elif manual and result['status'] == 'error':
+            self.event('notice', result['error'])
+        return result
+
+    async def auto_check_update(self):
+        # Defer startup I/O so the window and playback engine appear first.
+        await asyncio.sleep(5)
+        if getattr(self.player, 'quit', None) is not None and self.player.quit.is_set():
+            return
+        store = getattr(self, 'settings', None)
+        if store is None:
+            return
+        try:
+            last = float(store.get('lastUpdateCheck') or 0)
+        except (TypeError, ValueError):
+            last = 0
+        elapsed = time.time() - last
+        if elapsed < 0 or elapsed >= updates.CHECK_INTERVAL:
+            await self.check_update(manual=False)
+
     async def run(self, api_port, enabled):
         self.api_port = api_port
         assets = RUNTIME / 'ui' if PACKAGED else ROOT / 'ui' / 'dist'
@@ -356,8 +517,19 @@ class DesktopService:
             })
         app.router.add_get('/engine', self.player.engine.connect)
         app.router.add_get('/media/{key}', self.player.engine.media)
+        async def activate(request):
+            supplied = request.headers.get('Authorization', '')
+            if not hmac.compare_digest(supplied.encode(), self.token.encode()):
+                raise web.HTTPUnauthorized()
+            try:
+                await self.player.engine.call('activate', timeout=3)
+            except (RuntimeError, OSError, TimeoutError):
+                raise web.HTTPServiceUnavailable()
+            return web.Response(status=204)
+
         app.router.add_get('/', index)
         app.router.add_post('/rpc', self.command)
+        app.router.add_post('/activate', activate)
         app.router.add_static('/assets', assets / 'assets')
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=1)
         await runner.setup()
@@ -365,11 +537,14 @@ class DesktopService:
         port = runner.addresses[0][1]
         engine = self.player.engine
         worker = asyncio.create_task(self.player.run(api_port if enabled else None))
+        instance_file = DATA_DIR / 'desktop' / 'instance.json'
+        self.update_task = None
         try:
             await engine.start(f'http://127.0.0.1:{port}', self.token)
             await engine.call('ping')
             if os.environ.get('SUMI_DIAG'):
                 return
+            atomic_write(instance_file, json.dumps({'port': port, 'token': self.token}))
             if self.state['musicFolder']:
                 try:
                     await self.player.sources.get('local').refresh()
@@ -377,9 +552,23 @@ class DesktopService:
                     self.event('notice', str(error))
             if self.auto_follow and self.player.index < 0:
                 await self.player.action('follow', (True,))
+            self.update_task = asyncio.create_task(self.auto_check_update())
             while not worker.done() and engine.child and engine.child.poll() is None:
                 await asyncio.sleep(.2)
         finally:
+            if self.update_task is not None:
+                self.update_task.cancel()
+                await asyncio.gather(self.update_task, return_exceptions=True)
             self.player.quit.set()
-            await worker
-            await runner.cleanup()
+            try:
+                await worker
+            finally:
+                try:
+                    await runner.cleanup()
+                finally:
+                    try:
+                        current = json.loads(instance_file.read_text(encoding='utf8'))
+                        if current.get('token') == self.token:
+                            instance_file.unlink(missing_ok=True)
+                    except (OSError, ValueError):
+                        pass

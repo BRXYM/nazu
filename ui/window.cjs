@@ -49,11 +49,16 @@ function startMeter() {
   }, 40);
 }
 contextBridge.exposeInMainWorld("desktopWindow", {
-  run: (cmd) => invoke(cmd),
+  run: (cmd, args) => invoke(cmd, args),
   subscribe: (callback) => {
     const report = (_, value) => callback(value);
     ipcRenderer.on("sumi:maximized", report);
     return () => ipcRenderer.removeListener("sumi:maximized", report);
+  },
+  onCommand: (callback) => {
+    const report = (_, value) => callback(value);
+    ipcRenderer.on("sumi:command", report);
+    return () => ipcRenderer.removeListener("sumi:command", report);
   },
   spectrum: (callback) => {
     listener = callback;
@@ -157,7 +162,7 @@ async function command(cmd, args) {
       break;
     case "shutdown":
       stop();
-      setTimeout(() => invoke("close"), 60);
+      setTimeout(() => invoke("quit"), 60);
       break;
     case "stop":
       stop();
@@ -170,6 +175,8 @@ async function command(cmd, args) {
     case "bili-logout":
     case "files":
     case "folder":
+    case "activate":
+    case "notify":
       return invoke(cmd, args);
     default:
       throw Error("未知播放指令");

@@ -1,15 +1,16 @@
 import { useState, useEffect, useRef, type ReactNode } from "react";
-import { Copy, Minus, Square, X, PanelLeft, Settings, Star } from "lucide-react";
+import { Command, Copy, Minus, Square, X, PanelLeft, Settings, Star } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
 declare global {
   interface Window {
     desktopWindow: {
       spectrum(callback: (bins: number[]) => void): () => void;
-      run(
-        command: "minimize" | "maximize" | "close" | "status",
-      ): Promise<boolean>;
+      run(command: "status"): Promise<boolean>;
+      run(command: "minimize" | "maximize" | "close" | "quit"): Promise<void>;
+      run(command: string, args?: Record<string, unknown>): Promise<unknown>;
       subscribe(fn: (max: boolean) => void): () => void;
+      onCommand(fn: (command: string) => void): () => void;
     };
   }
 }
@@ -19,6 +20,7 @@ type Props = {
   menus: Record<string, MenuItem[]>;
   collapse: () => void;
   compact: boolean;
+  commands: () => void;
   settings: () => void;
   uploaders: () => void;
   uploaderCount: number;
@@ -28,6 +30,7 @@ export function TitleBar({
   menus,
   collapse,
   compact,
+  commands,
   settings,
   uploaders,
   uploaderCount,
@@ -104,8 +107,18 @@ export function TitleBar({
       <div className="tools">
         <button
           type="button"
+          className="command-tool"
+          title="打开命令面板"
+          aria-label="打开命令面板"
+          onClick={commands}
+        >
+          <Command size={14} />
+          <span>命令</span>
+        </button>
+        <button
+          type="button"
           className="uploader-tool"
-          title={uploaderCount ? `优先 UP 主（已设置 ${uploaderCount} 个）` : "设置优先 UP 主"}
+          title={`优先 UP 主（已选 ${uploaderCount} 个）`}
           onClick={uploaders}
         >
           <Star size={15} />

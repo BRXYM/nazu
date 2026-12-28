@@ -1,10 +1,16 @@
-const { app, BrowserWindow, dialog, ipcMain, session } = require("electron");
+const {
+  app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray, nativeImage, screen, session, shell,
+} = require("electron");
 const { createHash } = require("node:crypto");
 const path = require("node:path");
+const { readFileSync } = require("node:fs");
+const { loadWindowState, saveWindowState, captureWindowState } = require("./window-state.cjs");
 const address = process.env.PLAYLIST_WINDOW;
 app.setPath("userData", process.env.SUMI_PROFILE);
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 let main;
+let tray;
+let quitting = false;
 app
   .whenReady()
   .then(async () => {
@@ -282,15 +288,124 @@ app
         if (!win.isDestroyed()) win.destroy();
       }
     }
+    const profile = app.getPath("userData");
+    const stateFile = path.join(profile, "window-state.json");
+    const settingsFile = path.resolve(profile, "..", "settings.json");
+    const quitOnClose = () => {
+      try {
+        return JSON.parse(readFileSync(settingsFile, "utf8"))?.quitOnClose === true;
+      } catch (error) {
+        if (error.code !== "ENOENT") console.error("settings:", error.message);
+        return false;
+      }
+    };
+    const iconPath = process.env.PLAYLIST_ICON;
+    const displayList = () => {
+      const primary = screen.getPrimaryDisplay();
+      return [primary, ...screen.getAllDisplays().filter((display) => display.id !== primary.id)];
+    };
+    const initial = loadWindowState(stateFile, displayList());
+    let saveTimer;
+
+    const showMain = () => {
+      if (!main || main.isDestroyed()) return;
+      if (main.isMinimized()) main.restore();
+      if (!main.isVisible()) main.show();
+      if (typeof main.moveTop === "function") main.moveTop();
+      main.focus();
+    };
+    const persistWindowState = () => {
+      if (!main || main.isDestroyed()) return;
+      try {
+        saveWindowState(stateFile, captureWindowState(main));
+      } catch (error) {
+        console.error("window-state:", error.message);
+      }
+    };
+    const scheduleWindowSave = () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(persistWindowState, 300);
+    };
+    const sendRendererCommand = (command) => {
+      if (main && !main.isDestroyed() && !main.webContents.isDestroyed()) {
+        main.webContents.send("sumi:command", command);
+      }
+    };
+    const showNativeNotification = (title, body) => {
+      if (!Notification.isSupported()) return false;
+      // The in-app toast is already visible while Sumi is focused.
+      if (main && !main.isDestroyed() && main.isFocused() && !main.isMinimized()) return false;
+      const text = String(body || "").trim().slice(0, 240);
+      const heading = String(title || "").trim().slice(0, 60) || "Sumi";
+      if (!text) return false;
+      const notification = new Notification({ title: heading, body: text, icon: iconPath });
+      notification.on("click", showMain);
+      notification.show();
+      return true;
+    };
+    const buildTray = () => {
+      if (!iconPath) return;
+      let image = nativeImage.createFromPath(iconPath);
+      if (image.isEmpty()) return;
+      image = image.resize({ width: 16, height: 16 });
+      tray = new Tray(image);
+      tray.setToolTip("Sumi");
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: "显示 Sumi", click: showMain },
+        { type: "separator" },
+        { label: "播放 / 暂停", click: () => sendRendererCommand("play-toggle") },
+        { label: "上一首", click: () => sendRendererCommand("previous") },
+        { label: "下一首", click: () => sendRendererCommand("next") },
+        { type: "separator" },
+        {
+          label: "退出 Sumi",
+          click: () => {
+            quitting = true;
+            app.quit();
+          },
+        },
+      ]));
+      tray.on("click", showMain);
+      tray.on("double-click", showMain);
+    };
+    const recentCrashes = [];
+    const recoverRenderer = (_event, details) => {
+      if (quitting || !main || main.isDestroyed()) return;
+      if (details.reason === "clean-exit") return;
+      const now = Date.now();
+      while (recentCrashes.length && now - recentCrashes[0] > 60000) recentCrashes.shift();
+      console.error(`renderer gone: ${details.reason} (${details.exitCode})`);
+      if (recentCrashes.length >= 2) {
+        dialog.showErrorBox(
+          "Sumi 界面异常",
+          "播放界面连续异常退出，请重新启动 Sumi。详细原因已写入桌面日志。",
+        );
+        quitting = true;
+        app.quit();
+        return;
+      }
+      recentCrashes.push(now);
+      setTimeout(() => {
+        if (!quitting && main && !main.isDestroyed()) main.reload();
+      }, 350);
+    };
+
+    const bounds = {};
+    if (Number.isFinite(initial.x) && Number.isFinite(initial.y)) {
+      bounds.x = initial.x;
+      bounds.y = initial.y;
+    }
     main = new BrowserWindow({
       title: "Sumi",
-      icon: process.env.PLAYLIST_ICON,
-      width: 1160,
-      height: 760,
+      icon: iconPath,
+      ...bounds,
+      width: initial.width,
+      height: initial.height,
       minWidth: 860,
       minHeight: 610,
       frame: false,
       show: false,
+      backgroundColor: "#f7f8fb",
       webPreferences: {
         preload: path.join(__dirname, "window.cjs"),
         sandbox: true,
@@ -302,8 +417,33 @@ app
     main.setMenu(null);
     main.webContents.on("will-navigate", (e) => e.preventDefault());
     main.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    main.on("closed", () => app.quit());
-    main.webContents.on("render-process-gone", () => app.quit());
+    main.on("resize", scheduleWindowSave);
+    main.on("move", scheduleWindowSave);
+    main.on("maximize", scheduleWindowSave);
+    main.on("unmaximize", scheduleWindowSave);
+    main.on("close", (event) => {
+      clearTimeout(saveTimer);
+      persistWindowState();
+      if (!quitting && tray && !tray.isDestroyed() && !quitOnClose()) {
+        event.preventDefault();
+        main.hide();
+      }
+    });
+    main.on("closed", () => {
+      clearTimeout(saveTimer);
+      if (tray && !tray.isDestroyed()) tray.destroy();
+      app.quit();
+    });
+    main.webContents.on("render-process-gone", recoverRenderer);
+    app.on("before-quit", () => {
+      quitting = true;
+      clearTimeout(saveTimer);
+      persistWindowState();
+    });
+    app.on("will-quit", () => {
+      if (tray && !tray.isDestroyed()) tray.destroy();
+    });
+    buildTray();
     const report = () =>
       main.webContents.send("sumi:maximized", main.isMaximized());
     main.on("maximize", report);
@@ -315,6 +455,41 @@ app
       )
         throw Error("非法窗口");
       switch (cmd) {
+        case "activate":
+          showMain();
+          return true;
+        case "notify":
+          return showNativeNotification(args?.title, args?.body);
+        case "open-release": {
+          let target;
+          try {
+            target = new URL(String(args?.url || ""));
+          } catch {
+            throw Error("更新链接无效");
+          }
+          if (
+            target.protocol !== "https:" ||
+            target.hostname !== "github.com" ||
+            target.username || target.password || (target.port && target.port !== "443") ||
+            !/^\/BRXYM\/sumi\/releases(?:\/|$)/.test(target.pathname)
+          ) {
+            throw Error("更新链接无效");
+          }
+          await shell.openExternal(target.href);
+          return true;
+        }
+        case "reveal": {
+          const target = String(args?.path || "");
+          if (!target) throw Error("路径无效");
+          const resolved = path.resolve(target);
+          const dataRoot = path.resolve(profile, "..");
+          const relative = path.relative(dataRoot, resolved);
+          if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+            throw Error("路径无效");
+          }
+          shell.showItemInFolder(resolved);
+          return true;
+        }
         case "bili-login":
           if (login && !login.isDestroyed()) { login.show(); return; }
           login = siteWindow(true);
@@ -333,6 +508,9 @@ app
           return searchUploaders(args.query);
         case "bili-resolve":
           return resolveVideo(args.bvid, args.page);
+        case "quit":
+          app.quit();
+          return;
         case "close":
           main.close();
           return;
@@ -387,6 +565,7 @@ app
       return main.isMaximized();
     });
     main.once("ready-to-show", () => {
+      if (initial.maximized) main.maximize();
       if (!process.env.SUMI_DIAG) main.show();
     });
     await main.loadURL(address);

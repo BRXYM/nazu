@@ -42,6 +42,15 @@ def resolve_data_dir(app_dir, packaged, base):
     return migrate_data_dir(base)
 
 
+def installation_mode(app_dir=None, packaged=None):
+    if packaged is None:
+        packaged = PACKAGED
+    if not packaged:
+        return 'development'
+    app_dir = Path(APP_DIR if app_dir is None else app_dir)
+    return 'portable' if (app_dir / PORTABLE_MARKER).is_file() else 'installed'
+
+
 def migrate_legacy_data():
     global DATA_DIR, LOG_DIR
     DATA_DIR = resolve_data_dir(APP_DIR, PACKAGED, data_base())

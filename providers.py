@@ -49,8 +49,9 @@ class LocalMusic:
     capabilities = Capabilities('本地音乐', directory=True)
     extensions = {'.mp3', '.flac', '.wav', '.m4a', '.ogg', '.opus', '.mp4', '.webm', '.m4v', '.mkv', '.avi', '.flv', '.mov', '.mpeg', '.wmv', '.ts', '.mpg', '.m2ts'}
 
-    def __init__(self, setting=DATA_DIR / 'music-folder.txt'):
+    def __init__(self, setting=DATA_DIR / 'music-folder.txt', settings=None):
         self.setting = setting
+        self.settings = settings
         self.root = Path.home() / 'Music'
         try:
             import winreg
@@ -63,7 +64,12 @@ class LocalMusic:
         self.scanned = False
         self.entries = {}
         self.lock = asyncio.Lock()
-        if setting.is_file():
+        configured = settings.get('musicFolder') if settings is not None else ''
+        if configured:
+            path = Path(configured)
+            if path.is_absolute():
+                self.root = path
+        elif setting.is_file():
             path = Path(setting.read_text(encoding='utf8').strip())
             if path.is_absolute():
                 self.root = path
@@ -104,6 +110,8 @@ class LocalMusic:
             entries = await asyncio.to_thread(self.scan, root)
             if folder:
                 atomic_write(self.setting, str(root))
+                if self.settings is not None:
+                    self.settings.update(musicFolder=str(root))
             self.root, self.entries = root, entries
             self.scanned = True
             return len(entries)
@@ -245,25 +253,32 @@ class Bilibili:
 
 
 class Sources:
-    def __init__(self, player):
-        self.services = Registry()
+    def __init__(self, player, settings=None):
+        self.settings = settings
+        self.services = Registry(settings=settings)
         self.direct = Direct()
         self.files = ImportedFiles()
-        self.providers: dict[str, Source] = {'bilibili': Bilibili(player), 'local': LocalMusic(), 'netease': NeteasePlaylist(player)}
+        self.providers: dict[str, Source] = {
+            'bilibili': Bilibili(player),
+            'local': LocalMusic(settings=settings),
+            'netease': NeteasePlaylist(player),
+        }
 
     @property
     def library_service(self):
-        setting = self.services.path.with_name('video-library.txt')
-        if setting.is_file():
-            return self.services.items.get(setting.read_text('utf8').strip())
-        return None
+        if self.settings is not None:
+            key = self.settings.get('videoLibrary') or ''
+        else:
+            setting = self.services.path.with_name('video-library.txt')
+            key = setting.read_text('utf8').strip() if setting.is_file() else ''
+        return self.services.items.get(key) if key else None
 
     @property
     def preferred(self):
         registry = self.services
         if registry.preferred:
             return registry.preferred
-        if registry.preference.exists() and not registry.preference.read_text('utf8').strip():
+        if registry.preferred_key() == '':
             return self.get('local')
         return self.get('bilibili')
 

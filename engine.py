@@ -69,6 +69,7 @@ class Engine:
                         future.set_result(reply.get('data'))
         finally:
             if self.socket is socket:
+                self.socket = None
                 self.ready.clear()
                 for future in self.pending.values():
                     if not future.done():

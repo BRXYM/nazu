@@ -2,8 +2,10 @@ import argparse
 import asyncio
 import ctypes
 from ctypes import wintypes
+import json
 import logging
 from pathlib import Path
+import urllib.request
 
 import sources
 
@@ -22,6 +24,28 @@ async def diagnose():
     with TemporaryDirectory() as folder:
         await DesktopService(Library(Path(folder) / 'playlists.json')).run(DEFAULT_PORT, False)
     return 'Sumi 桌面窗口与音频引擎可用'
+
+
+def activate_existing(instance_file=None):
+    """Ask the already-running window to restore and focus itself."""
+    path = instance_file or DATA_DIR / 'desktop' / 'instance.json'
+    try:
+        info = json.loads(path.read_text(encoding='utf8'))
+        port = int(info['port'])
+        token = str(info['token'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not 1024 <= port <= 65535 or not token:
+        return False
+    request = urllib.request.Request(
+        f'http://127.0.0.1:{port}/activate', data=b'', method='POST',
+        headers={'Authorization': token})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=2) as response:
+            return response.status == 204
+    except (OSError, ValueError):
+        return False
 
 
 def main():
@@ -55,7 +79,8 @@ def main():
     install_handle = None
     try:
         if duplicate:
-            ctypes.windll.user32.MessageBoxW(None, '播放器已经启动。', 'Sumi', 64)
+            if not activate_existing():
+                ctypes.windll.user32.MessageBoxW(None, '播放器已经启动。', 'Sumi', 64)
             return 0
         if PACKAGED:
             install_handle = kernel.CreateMutexW(None, False, 'Local\\SumiPackaged')

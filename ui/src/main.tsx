@@ -1,11 +1,17 @@
 declare const __APP_VERSION__: string;
-import { NowPlaying, useEmbedded, type Appearance } from "./NowPlaying";
+import { NowPlaying, useEmbedded } from "./NowPlaying";
 import { AnimatePresence } from "motion/react";
 import { ChevronUp } from "lucide-react";
 import { TitleBar } from "./TitleBar";
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { motion, MotionConfig } from "motion/react";
+import type { ActionDefinition } from "./actions";
+import { CommandPalette } from "./CommandPalette";
+import { SettingsPage } from "./SettingsPage";
+import { UploaderEditor, uploaderKey, uploaderLabel } from "./UploaderEditor";
+import { Dialog, Input, Switch } from "./ui";
+import type { SettingsSectionId, Song, State, UploaderEntry } from "./types";
 import {
   Heart,
   Music2,
@@ -35,67 +41,6 @@ import {
 import { Button } from "./button";
 import "./style.css";
 
-type Song = {
-  title: string;
-  author: string;
-  author_mid?: string;
-  duration: number;
-  bvid: string;
-  source: string;
-  source_id: string;
-  page: number;
-  play?: number;
-};
-type UploaderEntry = { mid: string; name: string };
-type UploaderCandidate = { mid: string; name: string; info?: string };
-type List = { id: string; name: string; songs: Song[] };
-type State = {
-  preferred: string;
-  autoFollow: boolean;
-  autoReplace: boolean;
-  searchRule?: string;
-  preferredUploaders?: UploaderEntry[];
-  uploaderSearch?: { query: string; results: UploaderCandidate[] };
-  "follow-membership"?: { kind: "checking" | "vip" | "regular" | "unknown" | "restricted"; duration?: number };
-  biliStatus?: string;
-  videoLibrary: string;
-  revision: number;
-  musicFolder: string;
-  folders?: { id: string; title: string }[];
-  collection?: { key: string; title: string; songs: Song[] };
-  appearance?: Appearance;
-  cover?: string;
-  "follow-cover"?: string;
-  "follow-progress"?: { state: string; position: number; duration: number };
-  sources: Record<string, { base?: string; name: string; directory: boolean }>;
-  lists: List[];
-  folder: string;
-  results: Song[];
-  selected: number;
-  notice?: string;
-  api?: [string, string];
-  playback?: {
-    song?: Song;
-    playlist: string;
-    state: string;
-    local: boolean;
-    provider: string;
-    position: number;
-    duration: number;
-  };
-  "follow-state"?: boolean;
-  "follow-owned"?: boolean;
-  "follow-status"?: string;
-  "follow-elapsed"?: number;
-  "follow-song"?: Song;
-  "follow-track"?: {
-    title: string; artist: string; source: string; album: string; state: string;
-    position: number | null; duration: number; can_play: boolean; can_pause: boolean;
-    can_previous: boolean; can_next: boolean; can_seek: boolean;
-  };
-  "follow-candidates"?: Song[];
-  "follow-matches"?: string[];
-};
 const token = location.hash.slice(1);
 const sections = [
   "音乐库",
@@ -128,232 +73,6 @@ const rankRules = [
     hint: "在匹配当前曲目的候选中，优先选择时长最接近原曲的版本",
   },
 ];
-function uploaderKey(name = "") {
-  return name.normalize("NFKC").trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-}
-function uploaderLabel(entry: UploaderEntry) {
-  return entry.name || `UP 主 ${entry.mid}`;
-}
-function mergeUploaderEntry(entries: UploaderEntry[], candidate: UploaderEntry) {
-  const mid = String(candidate.mid || "").trim();
-  const name = String(candidate.name || "").trim();
-  if (!mid && !name) return entries;
-  const next = entries.map((entry) => ({ ...entry }));
-  if (mid) {
-    const sameMid = next.findIndex((entry) => entry.mid === mid);
-    if (sameMid >= 0) {
-      next[sameMid] = { mid, name: name || next[sameMid].name };
-      return next;
-    }
-    const key = uploaderKey(name);
-    const legacy = next.findIndex(
-      (entry) => !entry.mid && !!key && uploaderKey(entry.name) === key,
-    );
-    if (legacy >= 0) {
-      next[legacy] = { mid, name: name || next[legacy].name };
-      return next;
-    }
-    return [...next, { mid, name }];
-  }
-  const key = uploaderKey(name);
-  if (!key || next.some((entry) => uploaderKey(entry.name) === key)) return entries;
-  return [...next, { mid: "", name }];
-}
-function UploaderEditor({
-  entries,
-  saved,
-  onChange,
-  onSearch,
-  onSave,
-}: {
-  entries: UploaderEntry[];
-  saved: UploaderEntry[];
-  onChange: (entries: UploaderEntry[]) => void;
-  onSearch: (query: string) => Promise<UploaderCandidate[]>;
-  onSave: () => Promise<boolean>;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<UploaderCandidate[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searched, setSearched] = useState(false);
-  const [searchError, setSearchError] = useState("");
-  const [manual, setManual] = useState("");
-  const sequence = useRef(0);
-  const dirty = JSON.stringify(entries) !== JSON.stringify(saved);
-  const names = entries.map(uploaderLabel).join("、");
-
-  async function save() {
-    if (saving) return;
-    setSaving(true);
-    try {
-      await onSave();
-    } finally {
-      setSaving(false);
-    }
-  }
-  async function runSearch() {
-    const text = query.trim();
-    if (!text || searching) return;
-    const current = ++sequence.current;
-    setSearching(true);
-    setSearchError("");
-    try {
-      const found = await onSearch(text);
-      if (current !== sequence.current) return;
-      setResults(found);
-      setSearched(true);
-    } catch (error) {
-      if (current !== sequence.current) return;
-      setResults([]);
-      setSearched(true);
-      setSearchError(error instanceof Error ? error.message : String(error || "搜索失败，请稍后重试"));
-    } finally {
-      if (current === sequence.current) setSearching(false);
-    }
-  }
-  function add(entry: UploaderEntry) {
-    onChange(mergeUploaderEntry(entries, entry));
-  }
-  return (
-    <div className="uploader-setting">
-      <div className="uploader-heading">
-        <b>
-          <Star size={15} />
-          优先 UP 主
-        </b>
-        <small>
-          {dirty ? "有未保存更改" : entries.length ? `已保存 ${entries.length} 个` : "尚未设置"}
-        </small>
-      </div>
-      <small>
-        搜索并添加 B 站 UP 主，保存名称和唯一 UID（mid）。匹配时优先按 UID 判定，UP
-        主改名后仍有效；没有 UID 的旧配置按名称回退。
-      </small>
-      <form
-        className="uploader-search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void runSearch();
-        }}
-      >
-        <input
-          type="search"
-          aria-label="搜索 B 站 UP 主"
-          placeholder="输入名称，搜索全站 UP 主"
-          value={query}
-          maxLength={80}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <Button type="submit" size="sm" variant="secondary" disabled={searching || !query.trim()}>
-          <Search size={14} />
-          {searching ? "搜索中…" : "搜索 UP 主"}
-        </Button>
-      </form>
-      {searchError && (
-        <small className="uploader-error" role="alert">
-          {searchError}
-        </small>
-      )}
-      {searched && !searching && !searchError && !results.length && (
-        <small className="uploader-empty-hint">
-          没有找到相关 UP 主，可尝试更完整的关键词，或在下方手动添加名称。
-        </small>
-      )}
-      {results.length > 0 && (
-        <div className="uploader-results" role="list" aria-label="UP 主搜索结果">
-          {results.map((candidate) => {
-            const hasMid = entries.some((entry) => entry.mid === candidate.mid);
-            const key = uploaderKey(candidate.name);
-            const legacy = entries.some(
-              (entry) => !entry.mid && !!key && uploaderKey(entry.name) === key,
-            );
-            return (
-              <div className="uploader-result" role="listitem" key={candidate.mid}>
-                <div className="uploader-result-info">
-                  <b title={candidate.name}>{candidate.name}</b>
-                  <small title={candidate.info}>
-                    UID {candidate.mid}
-                    {candidate.info ? ` · ${candidate.info}` : ""}
-                  </small>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={hasMid ? "ghost" : "secondary"}
-                  disabled={hasMid}
-                  onClick={() => add({ mid: candidate.mid, name: candidate.name })}
-                >
-                  {hasMid ? "已添加" : legacy ? "绑定 UID" : "添加"}
-                </Button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <div className="uploader-entries" role="list" aria-label="已选优先 UP 主">
-        {entries.length ? (
-          entries.map((entry, index) => (
-            <div
-              className="uploader-entry"
-              role="listitem"
-              key={entry.mid || `name:${uploaderKey(entry.name)}:${index}`}
-            >
-              <div className="uploader-entry-info">
-                <b title={uploaderLabel(entry)}>{uploaderLabel(entry)}</b>
-                <small>
-                  {entry.mid ? `UID ${entry.mid}` : "仅名称匹配，建议搜索后绑定 UID"}
-                </small>
-              </div>
-              <button
-                type="button"
-                className="uploader-remove"
-                title={`移除 ${uploaderLabel(entry)}`}
-                aria-label={`移除 ${uploaderLabel(entry)}`}
-                onClick={() => onChange(entries.filter((_, i) => i !== index))}
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))
-        ) : (
-          <small className="uploader-empty-hint">
-            尚未添加优先 UP 主。搜索并添加后会保存 UID，优先按 UID 精确匹配。
-          </small>
-        )}
-      </div>
-      <form
-        className="uploader-manual"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const name = manual.trim();
-          if (!name || !uploaderKey(name)) return;
-          add({ mid: "", name });
-          setManual("");
-        }}
-      >
-        <input
-          aria-label="手动添加 UP 主名称"
-          placeholder="手动添加名称（未绑定 UID）"
-          value={manual}
-          maxLength={60}
-          onChange={(e) => setManual(e.target.value)}
-        />
-        <Button type="submit" size="sm" variant="ghost" disabled={!manual.trim() || !uploaderKey(manual)}>
-          添加名称
-        </Button>
-      </form>
-      <div className="uploader-actions">
-        <Button size="sm" variant="secondary" disabled={saving} onClick={save}>
-          {saving ? "保存中…" : "保存优先 UP 主"}
-        </Button>
-        <small className="truncate" title={names}>
-          {entries.length ? `已选：${names}` : "尚未设置优先 UP 主"}
-        </small>
-      </div>
-    </div>
-  );
-}
 function plays(value = 0) {
   if (value >= 100000000) return (value / 100000000).toFixed(1).replace(/\.0$/, "") + " 亿";
   if (value >= 10000) return (value / 10000).toFixed(1).replace(/\.0$/, "") + " 万";
@@ -407,8 +126,6 @@ function App() {
   const [listId, setList] = useState("");
   const [rows, select] = useState<number[]>([]);
   const [source, setSource] = useState("bilibili");
-  const [serviceName, setServiceName] = useState("");
-  const [base, setBase] = useState("");
   const [query, setQuery] = useState("");
   const [uploaderEntries, setUploaderEntries] = useState<UploaderEntry[]>([]);
   const savedUploaderKey = JSON.stringify(state?.preferredUploaders || []);
@@ -419,11 +136,27 @@ function App() {
   const [message, notify] = useState("");
   const [busy, loading] = useState(false);
   const [modal, show] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("search");
   const [name, rename] = useState("");
   const [volume, adjust] = useState(50);
   const [repeat, loop] = useState(false);
   const [seek, scrub] = useState<number | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const actionsRef = useRef<ActionDefinition[]>([]);
   const list = state?.lists.find((l) => l.id === listId) ?? state?.lists[0];
+  useEffect(() => {
+    const off = window.desktopWindow.onCommand?.((command) => {
+      const commands: Record<string, string> = {
+        "play-toggle": "player.toggle", previous: "player.previous", next: "player.next",
+      };
+      const id = commands[command];
+      if (!id) return;
+      const action = actionsRef.current.find((item) => item.id === id);
+      if (action && action.enabled !== false) void action.run();
+    });
+    return off;
+  }, []);
   function apply(data?: State) {
     if (data && data.revision > revision.current) {
       if (revision.current < 0) {
@@ -473,17 +206,8 @@ function App() {
       if (!stopped) setTimeout(poll, 350);
     }
     poll();
-    function shortcut(e: KeyboardEvent) {
-      if (e.ctrlKey && e.key === "f") {
-        e.preventDefault();
-        go(1);
-        document.querySelector<HTMLInputElement>("input[type=search]")?.focus();
-      }
-    }
-    window.addEventListener("keydown", shortcut);
     return () => {
       stopped = true;
-      window.removeEventListener("keydown", shortcut);
     };
   }, []);
   useEffect(() => {
@@ -522,7 +246,9 @@ function App() {
     if (mid) return preferredMids.has(mid) || (!!key && preferredNameOnlyKeys.has(key));
     return !!key && preferredNameKeys.has(key);
   };
-  const uploaderNames = preferredList.map(uploaderLabel).join("、");
+  const uploaderNames = uploaderEntries.map(uploaderLabel).join("、");
+  const uploaderCount = uploaderEntries.length;
+  const uploadersDirty = JSON.stringify(uploaderEntries) !== savedUploaderKey;
   async function loadCollection(id: string) {
     setFetching(true);
     const result = await send("collection", {
@@ -593,55 +319,125 @@ function App() {
     show(action);
   }
   const followCmd = (command: string) => send("follow-command", command);
+  function togglePlayback() {
+    if (!canPlay) return;
+    return follow
+      ? followCmd("toggle")
+      : playback?.song
+        ? send("toggle")
+        : tracks.length && page === 0
+          ? play(selected[0] ?? 0)
+          : go(1);
+  }
+  function canStep(delta: number) {
+    if (!follow) return true;
+    return delta < 0 ? !(owned || !current?.can_previous) : !(!owned && !current?.can_next);
+  }
+  function stepPlayback(delta: number) {
+    if (!canStep(delta)) return;
+    return follow ? followCmd(delta < 0 ? "previous" : "next") : send("step", delta);
+  }
+  function toggleRepeat() {
+    if (follow) return;
+    loop(!repeat);
+    return send("repeat", !repeat);
+  }
+  function openSettings(section: SettingsSectionId = "search") {
+    setSettingsSection(section);
+    go(4);
+  }
+  function focusSearch() {
+    go(1);
+    requestAnimationFrame(() => searchInput.current?.focus());
+  }
+  function openNeteaseImport() {
+    setFolders([]);
+    setAddress("");
+    go(5);
+  }
+  const actions: ActionDefinition[] = [
+    { id: "nav.library", title: "前往音乐库", category: "导航", keywords: ["library", "歌单", "播放列表"], run: () => go(0) },
+    { id: "nav.search", title: "前往搜索音乐", category: "导航", keywords: ["search", "搜索", "找歌"], run: () => go(1) },
+    { id: "nav.follow", title: "前往跟随播放器", category: "导航", keywords: ["follow", "跟随", "外部播放器"], run: () => go(2) },
+    { id: "nav.api", title: "前往本机音频接口", category: "导航", keywords: ["api", "接口"], run: () => go(3) },
+    { id: "nav.settings", title: "打开设置", category: "导航", keywords: ["settings", "preferences", "设置", "选项"], run: () => openSettings() },
+    { id: "nav.favorites", title: "前往收藏与公开歌单", category: "导航", keywords: ["favorites", "netease", "网易云", "收藏"], run: () => go(5) },
+    { id: "search.focus", title: "聚焦搜索框", category: "搜索", keywords: ["find", "查找", "搜索音乐"], run: focusSearch },
+    ...rankRules.map<ActionDefinition>((rule) => ({
+      id: `search.rule.${rule.value}`,
+      title: `搜索规则：${rule.label}`,
+      category: "搜索",
+      keywords: ["search rule", "排序", rule.value],
+      run: () => send("searchRule", rule.value),
+    })),
+    { id: "player.toggle", title: playing ? "暂停播放" : "播放 / 继续", category: "播放", keywords: ["play", "pause", "播放", "暂停"], enabled: canPlay, run: togglePlayback },
+    { id: "player.previous", title: "上一首", category: "播放", keywords: ["previous", "prev", "上一首"], enabled: canStep(-1), run: () => stepPlayback(-1) },
+    { id: "player.next", title: "下一首", category: "播放", keywords: ["next", "下一首"], enabled: canStep(1), run: () => stepPlayback(1) },
+    { id: "player.expand", title: expanded ? "收起播放页" : "展开播放页", category: "播放", keywords: ["now playing", "播放页", "封面"], run: () => expand(!expanded) },
+    { id: "player.repeat", title: repeat ? "关闭列表循环" : "开启列表循环", category: "播放", keywords: ["repeat", "loop", "循环"], enabled: !follow, run: toggleRepeat },
+    { id: "player.autoReplace", title: state.autoReplace ? "关闭会员歌曲自动替换" : "开启会员歌曲自动替换", category: "播放", keywords: ["replace", "vip", "自动替换", "会员"], run: () => send("autoReplace", !state.autoReplace) },
+    { id: "view.sidebar", title: compact ? "展开侧栏" : "收起侧栏", category: "视图", keywords: ["sidebar", "侧栏", "布局"], run: () => setCompact(!compact) },
+    { id: "file.new", title: "新建歌单", category: "歌单", keywords: ["new playlist", "创建"], run: () => edit("create") },
+    { id: "file.rename", title: "重命名当前歌单", category: "歌单", keywords: ["rename", "名称"], run: () => edit("rename") },
+    { id: "file.delete", title: "删除当前歌单", category: "歌单", keywords: ["delete", "remove", "移除"], run: () => edit("delete") },
+    { id: "file.import", title: "导入音视频文件", category: "歌单", keywords: ["import", "files", "本地文件"], run: () => send("files") },
+    { id: "file.openCache", title: "打开音频缓存目录", category: "文件", keywords: ["cache", "folder", "缓存"], run: () => send("open") },
+    { id: "library.scan", title: "重新扫描本地音乐", category: "本地音乐", keywords: ["scan", "refresh", "扫描"], enabled: Boolean(state.musicFolder), run: () => send("scan") },
+    { id: "library.choose", title: "选择本地媒体目录", category: "本地音乐", keywords: ["folder", "目录", "本地"], run: () => send("scan", "choose") },
+    { id: "settings.uploaders", title: "编辑优先 UP 主", category: "设置", keywords: ["uploader", "up", "up主", "uid"], run: () => show("uploaders") },
+    { id: "settings.account", title: "设置：账号与搜索", category: "设置", keywords: ["bilibili", "b站", "音源", "账号"], run: () => openSettings("search") },
+    { id: "settings.local", title: "设置：本地音乐", category: "设置", keywords: ["music folder", "媒体库"], run: () => openSettings("local") },
+    { id: "settings.cache", title: "设置：音频缓存", category: "设置", keywords: ["cache", "缓存"], run: () => openSettings("cache") },
+    { id: "settings.maintenance", title: "设置：诊断与更新", category: "设置", keywords: ["update", "diagnostics", "维护"], run: () => openSettings("maintenance") },
+    { id: "account.biliLogin", title: "登录 B 站", category: "账号", keywords: ["bilibili", "login", "哔哩哔哩"], run: () => send("bili-login") },
+    { id: "account.biliStatus", title: "刷新 B 站登录状态", category: "账号", keywords: ["bilibili", "status"], run: () => send("bili-status") },
+    { id: "account.biliLogout", title: "清除 B 站登录", category: "账号", keywords: ["bilibili", "logout", "退出"], run: () => send("bili-logout") },
+    { id: "diagnostics.export", title: "导出诊断包", category: "维护", keywords: ["diagnostic", "log", "日志", "反馈"], run: () => send("diagnostics") },
+    { id: "update.check", title: "检查 Sumi 更新", category: "维护", keywords: ["update", "version", "升级", "版本"], run: () => send("checkUpdate") },
+    { id: "help.open", title: "打开使用说明", category: "帮助", keywords: ["help", "manual", "教程"], run: () => show("help") },
+    { id: "about.open", title: "关于 Sumi", category: "帮助", keywords: ["about", "version", "版本"], run: () => show("about") },
+    { id: "app.quit", title: "退出 Sumi", category: "通用", keywords: ["exit", "quit", "关闭"], run: () => window.desktopWindow.run("quit") },
+  ];
+  actionsRef.current = actions;
+  const actionById = new Map(actions.map((action) => [action.id, action]));
+  const runAction = (id: string) => {
+    const action = actionById.get(id);
+    if (action && action.enabled !== false) void action.run();
+  };
   return (
     <MotionConfig reducedMotion="user">
       <div className={compact ? "shell compact" : "shell"}>
         <TitleBar
           compact={compact}
           collapse={() => setCompact(!compact)}
+          commands={() => setPaletteOpen(true)}
           settings={() => go(4)}
           uploaders={() => show("uploaders")}
-          uploaderCount={state.preferredUploaders?.length || 0}
-
+          uploaderCount={uploaderCount}
           menus={{
             文件: [
-              ["新建歌单", () => edit("create")],
-              ["打开缓存目录", () => send("open")],
-              ["退出 Sumi", () => window.desktopWindow.run("close")],
+              ["新建歌单", () => runAction("file.new")],
+              ["导入音视频文件", () => runAction("file.import")],
+              ["打开缓存目录", () => runAction("file.openCache")],
+              ["退出 Sumi", () => runAction("app.quit")],
             ],
             播放: [
-              [
-                "播放 / 暂停",
-                () =>
-                  document
-                    .querySelector<HTMLButtonElement>(
-                      'footer [title="播放 / 暂停"]',
-                    )
-                    ?.click(),
-              ],
-              [
-                "上一首",
-                () =>
-                  document
-                    .querySelector<HTMLButtonElement>('footer [title="上一首"]')
-                    ?.click(),
-              ],
-              [
-                "下一首",
-                () =>
-                  document
-                    .querySelector<HTMLButtonElement>('footer [title="下一首"]')
-                    ?.click(),
-              ],
+              [playing ? "暂停" : "播放", () => runAction("player.toggle")],
+              ["上一首", () => runAction("player.previous")],
+              ["下一首", () => runAction("player.next")],
+              [expanded ? "收起播放页" : "展开播放页", () => runAction("player.expand")],
             ],
             视图: [
-              [compact ? "展开侧栏" : "收起侧栏", () => setCompact(!compact)],
-              ["跟随播放器", () => go(2)],
-              ["设置", () => go(4)],
+              [compact ? "展开侧栏" : "收起侧栏", () => runAction("view.sidebar")],
+              ["命令面板", () => setPaletteOpen(true)],
+              ["跟随播放器", () => runAction("nav.follow")],
+              ["设置", () => runAction("nav.settings")],
             ],
             帮助: [
-              ["使用说明", () => show("help")],
-              ["关于 Sumi", () => show("about")],
+              ["检查更新", () => runAction("update.check")],
+              ["导出诊断包", () => runAction("diagnostics.export")],
+              ["使用说明", () => runAction("help.open")],
+              ["关于 Sumi", () => runAction("about.open")],
             ],
           }}
         >
@@ -678,8 +474,9 @@ function App() {
                 ))}
             </select>
             <input
+              ref={searchInput}
               type="search"
-              aria-label="搜索音乐（Ctrl+F）"
+              aria-label="搜索音乐"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
@@ -696,43 +493,51 @@ function App() {
             </Button>
           </form>
         </TitleBar>
-        {(modal === "help" || modal === "about") && (
-          <div className="overlay">
-            <div className="dialog flex">
-              <strong>{modal === "help" ? "使用说明" : "Sumi " + __APP_VERSION__}</strong>
-              <p>
-                {modal === "help"
-                  ? "按 Ctrl+F 搜索音乐，按住 Ctrl 多选添加。自动跟随会搜索匹配的 B 站音源，按当前进度播放，播完后通知原播放器切到下一首。请在原播放器中开启 Windows 媒体控制（SMTC）。"
-                  : "独立音乐播放器 · Electron + React · Web Audio"}
-              </p>
-              <Button onClick={() => show("")}>知道了</Button>
+        <Dialog
+          open={modal === "help" || modal === "about"}
+          title={modal === "help" ? "使用说明" : `Sumi v${state.version || __APP_VERSION__}`}
+          onClose={() => show("")}
+          footer={<Button onClick={() => show("")}>知道了</Button>}
+        >
+          {modal === "help" ? (
+            <div className="help-content">
+              <p>点击顶部「命令」按钮可以打开命令面板，搜索并执行播放、导航、歌单、设置和更新等操作。</p>
+              <p>自动跟随会搜索匹配的 B 站音源，按当前进度播放，播完后通知原播放器切到下一首。请在原播放器中开启 Windows 媒体控制（SMTC）。</p>
+              <p>托盘菜单可以控制播放；窗口最小化或不在前台时，导入和本地扫描完成会通过 Windows 通知提醒。界面异常退出时会自动尝试重新加载，播放中的音频需要重新播放。</p>
+              <p>设置保存在数据目录的 settings.json，旧版设置文件会自动迁移并继续兼容。设置 → 诊断与更新可检查 GitHub 发布、打开下载页或导出本地诊断包；不会自动下载和安装更新。</p>
             </div>
-          </div>
-        )}
-        {modal === "uploaders" && (
-          <div className="overlay">
-            <div className="dialog uploader-dialog">
-              <UploaderEditor
-                entries={uploaderEntries}
-                saved={state.preferredUploaders || []}
-                onChange={setUploaderEntries}
-                onSearch={searchUploaders}
-                onSave={async () => {
-                  if (await saveUploaders()) {
-                    show("");
-                    return true;
-                  }
-                  return false;
-                }}
-              />
-              <section>
-                <Button variant="secondary" onClick={() => show("")}>
-                  关闭
-                </Button>
-              </section>
+          ) : (
+            <div className="help-content">
+              <p>独立音乐播放器 · Electron + React · Web Audio</p>
+              <p>版本 v{state.version || __APP_VERSION__} · {state.installMode === "portable" ? "便携版" : state.installMode === "installed" ? "安装版" : "开发模式"}</p>
             </div>
-          </div>
-        )}
+          )}
+        </Dialog>
+        <Dialog
+          open={modal === "uploaders"}
+          title="优先 UP 主"
+          onClose={() => show("")}
+          size="lg"
+          footer={(
+            <Button variant="secondary" onClick={() => show("")}>
+              关闭
+            </Button>
+          )}
+        >
+          <UploaderEditor
+            entries={uploaderEntries}
+            saved={state.preferredUploaders || []}
+            onChange={setUploaderEntries}
+            onSearch={searchUploaders}
+            onSave={async () => {
+              if (await saveUploaders()) {
+                show("");
+                return true;
+              }
+              return false;
+            }}
+          />
+        </Dialog>
         <aside>
           {[0, 5, 1, 2, 3, 4].map((i) => {
             const section = sections[i];
@@ -746,7 +551,7 @@ function App() {
               >
                 <Icon size={18} />
                 <span>{section}</span>
-                {((i === 2 && follow) || (i === 3 && state.api)) && <i />}
+                {((i === 2 && follow) || (i === 3 && state.api) || (i === 4 && state.update?.status === "available")) && <i />}
               </button>
             );
           })}
@@ -812,15 +617,23 @@ function App() {
             )}
             {page === 2 && (
               <div className="follow-options">
-                <button className="follow-switch" role="switch" aria-checked={state.autoReplace}
+                <span
+                  className="follow-option"
                   title="播放歌曲时自动搜索匹配的 B 站音源，按当前进度播放，播完后通知原播放器下一首"
-                  onClick={() => send("autoReplace", !state.autoReplace)}>
-                  会员歌曲自动替换 <span />
-                </button>
-                <button className="follow-switch" role="switch" aria-checked={follow}
-                  onClick={() => send("follow", !follow)}>
-                  自动跟随 <span />
-                </button>
+                >
+                  <Switch
+                    checked={state.autoReplace}
+                    onChange={(value) => send("autoReplace", value)}
+                    label="会员歌曲自动替换"
+                  />
+                </span>
+                <span className="follow-option">
+                  <Switch
+                    checked={follow}
+                    onChange={(value) => send("follow", value)}
+                    label="自动跟随"
+                  />
+                </span>
               </div>
             )}
           </header>
@@ -996,9 +809,7 @@ function App() {
                   <Star size={14} />
                   <span>优先 UP 主</span>
                   <small>
-                    {state.preferredUploaders?.length
-                      ? `${state.preferredUploaders.length} 个：${uploaderNames}`
-                      : "未设置"}
+                    已选 {uploaderCount} 个{uploadersDirty && " · 未保存"}
                   </small>
                   <Pencil size={13} />
                 </button>
@@ -1297,159 +1108,21 @@ function App() {
             </>
           )}
           {page === 4 && (
-            <>
-              <UploaderEditor
-                entries={uploaderEntries}
-                saved={state.preferredUploaders || []}
-                onChange={setUploaderEntries}
-                onSearch={searchUploaders}
-                onSave={saveUploaders}
-              />
-              <strong>哔哩哔哩网页登录</strong>
-              <p>搜索复用 Sumi 内的 B 站网页会话。登录后关闭网页并刷新状态。播放时直接使用 B 站视频音轨，也可使用授权媒体库或本地缓存。</p>
-              <section>
-                <Button onClick={() => send("bili-login")}>登录 B 站</Button>
-                <Button variant="secondary" onClick={() => send("bili-status")}>刷新状态</Button>
-                <Button variant="ghost" onClick={() => send("bili-logout")}>清除登录</Button>
-                <small>{state.biliStatus || "尚未检查"}</small>
-              </section>
-              <section>
-                <b>B 站视频对应的授权媒体库</b>
-                <select value={state.videoLibrary} onChange={(e) => send("videoLibrary", e.target.value)}>
-                  <option value="">仅本地缓存和含 BV 号的文件</option>
-                  {Object.entries(state.sources).filter(([, item]) => item.base).map(([key, item]) =>
-                    <option key={key} value={key}>{item.name}</option>)}
-                </select>
-              </section>
-              <strong>外部搜索服务</strong>
-              <p>
-                填写搜索程序提供的 HTTP
-                服务根地址。添加后，可在顶部音源菜单中选择。
-              </p>
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (await send("connect", { name: serviceName, base })) {
-                    setBase("");
-                    setServiceName("");
-                    notify("已添加搜索服务");
-                  }
-                }}
-              >
-                <input
-                  required
-                  maxLength={32}
-                  value={serviceName}
-                  onChange={(e) => setServiceName(e.target.value)}
-                  placeholder="服务名称"
-                />
-                <input
-                  required
-                  type="url"
-                  value={base}
-                  onChange={(e) => setBase(e.target.value)}
-                  placeholder="http://127.0.0.1:8080"
-                />
-                <Button>添加</Button>
-              </form>
-              {Object.entries(state.sources)
-                .filter(([, s]) => s.base)
-                .map(([id, s]) => (
-                  <section key={id}>
-                    <b>{s.name}</b>
-                    <small className="truncate">{s.base}</small>
-                    <Button
-                      variant="ghost"
-                      onClick={async () => {
-                        if ((await send("disconnect", id)) && source === id)
-                          setSource("url");
-                      }}
-                    >
-                      移除服务
-                    </Button>
-                  </section>
-                ))}
-              {(
-                <section>
-                  <b>跟随播放器时优先搜索</b>
-                  <select
-                    value={state.preferred}
-                    onChange={(e) => { setSource(e.target.value || "local"); send("preferred", e.target.value); }}
-                  >
-                    <option value="bilibili">哔哩哔哩（网页）</option>
-                    <option value="">本地音乐</option>
-                    {Object.entries(state.sources)
-                      .filter(([, s]) => s.base)
-                      .map(([id, s]) => (
-                        <option value={id} key={id}>
-                          {s.name}
-                        </option>
-                      ))}
-                  </select>
-                </section>
-              )}
-              <strong>音源管理</strong>
-              {Object.entries(state.sources)
-                .filter(([id, item]) => !item.base && id !== "url" && id !== "bilibili")
-                .map(([id, item]) => (
-                  <section key={id}>
-                    <b>{item.name}</b>
-                    {id === "netease" && (
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          setFolders([]);
-                          setAddress("");
-                          go(5);
-                        }}
-                      >
-                        导入公开歌单
-                      </Button>
-                    )}
-                    {item.directory && (
-                      <>
-                        <Button
-                          variant="secondary"
-                          onClick={() => send("scan", "choose")}
-                        >
-                          选择媒体目录
-                        </Button>
-                        <Button
-                          disabled={!state.musicFolder}
-                          variant="ghost"
-                          onClick={() => send("scan")}
-                        >
-                          重新扫描
-                        </Button>
-                      </>
-                    )}
-                  </section>
-                ))}
-              <p className="break-all">
-                {state.musicFolder ||
-                  "选择媒体目录后，启动时自动扫描本地音视频。"}
-              </p>
-              <strong>音频缓存</strong>
-              <p>播放时自动保存音频和网易云对应关系，下次优先播放本地版本。</p>
-              <input readOnly value={state.folder} />
-              <section>
-                <Button onClick={() => send("folder")}>更改目录</Button>
-                <Button variant="secondary" onClick={() => send("open")}>
-                  <FolderOpen />
-                  打开目录
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => send("folder", "default")}
-                >
-                  恢复默认
-                </Button>
-              </section>
-              <p>
-                默认保存在程序旁的 AudioCache
-                文件夹。切换目录后，旧文件保留在原处。
-              </p>
-            </>
+            <SettingsPage
+              state={state}
+              send={send}
+              section={settingsSection}
+              onSectionChange={setSettingsSection}
+              uploaderEntries={uploaderEntries}
+              onUploaderEntries={setUploaderEntries}
+              onSearchUploaders={searchUploaders}
+              onSaveUploaders={saveUploaders}
+              source={source}
+              onSourceChange={setSource}
+              onOpenNetease={openNeteaseImport}
+              onShowHelp={() => show("help")}
+              notify={notify}
+            />
           )}
         </motion.main>
         <AnimatePresence>
@@ -1508,9 +1181,9 @@ function App() {
             <div className="flex items-center gap-2">
               <Button
                 variant="ghost"
-                disabled={follow && (owned || !current?.can_previous)}
+                disabled={!canStep(-1)}
                 title="上一首"
-                onClick={() => follow ? followCmd("previous") : send("step", -1)}
+                onClick={() => stepPlayback(-1)}
               >
                 <SkipBack />
               </Button>
@@ -1518,23 +1191,15 @@ function App() {
                 className="rounded-full size-10"
                 disabled={!canPlay}
                 title="播放 / 暂停"
-                onClick={() =>
-                  follow
-                    ? followCmd("toggle")
-                    : playback?.song
-                      ? send("toggle")
-                      : tracks.length && page === 0
-                        ? play(selected[0] ?? 0)
-                        : go(1)
-                }
+                onClick={togglePlayback}
               >
                 {playing ? <Pause /> : <Play />}
               </Button>
               <Button
                 variant="ghost"
-                disabled={follow && !owned && !current?.can_next}
+                disabled={!canStep(1)}
                 title="下一首"
-                onClick={() => (follow ? followCmd("next") : send("step", 1))}
+                onClick={() => stepPlayback(1)}
               >
                 <SkipForward />
               </Button>
@@ -1560,10 +1225,7 @@ function App() {
               title="列表循环"
               disabled={follow}
               className={repeat ? "text-primary bg-secondary" : ""}
-              onClick={() => {
-                loop(!repeat);
-                send("repeat", !repeat);
-              }}
+              onClick={toggleRepeat}
             >
               <Repeat />
             </Button>
@@ -1582,55 +1244,46 @@ function App() {
           </div>
         </footer>
         {message && <div className="toast">{message}</div>}
-        {modal && modal !== "help" && modal !== "about" && modal !== "uploaders" && (
-          <div className="overlay">
-            <form
-              className="dialog"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const data = await send(modal, name);
-                if (data) {
-                  if (modal === "create") setList(data.lists.at(-1)!.id);
-                  go(0);
-                  show("");
-                }
-              }}
-            >
-              <strong>
-                {
-                  {
-                    create: "新建歌单",
-                    rename: "重命名歌单",
-                    delete: "删除歌单",
-                  }[modal]
-                }
-              </strong>
-              {modal === "delete" ? (
-                <p>确认删除「{list.name}」？</p>
-              ) : (
-                <input
-                  autoFocus
-                  type="text"
-                  maxLength={60}
-                  required
-                  value={name}
-                  onChange={(e) => rename(e.target.value)}
-                />
-              )}
-              <section>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => show("")}
-                >
-                  取消
-                </Button>
-                <Button>确认</Button>
-              </section>
-            </form>
-          </div>
-        )}
+        <Dialog
+          open={Boolean(modal) && modal !== "help" && modal !== "about" && modal !== "uploaders"}
+          title={{ create: "新建歌单", rename: "重命名歌单", delete: "删除歌单" }[modal] || "歌单"}
+          onClose={() => show("")}
+          size="sm"
+        >
+          <form
+            className="dialog-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const data = await send(modal, name);
+              if (data) {
+                if (modal === "create") setList(data.lists.at(-1)!.id);
+                go(0);
+                show("");
+              }
+            }}
+          >
+            {modal === "delete" ? (
+              <p>确认删除「{list.name}」？此操作无法撤销。</p>
+            ) : (
+              <Input
+                autoFocus
+                type="text"
+                aria-label="歌单名称"
+                maxLength={60}
+                required
+                value={name}
+                onChange={(e) => rename(e.target.value)}
+                placeholder="输入歌单名称"
+              />
+            )}
+            <div className="button-row justify-end">
+              <Button type="button" variant="secondary" onClick={() => show("")}>取消</Button>
+              <Button variant={modal === "delete" ? "destructive" : "default"}>确认</Button>
+            </div>
+          </form>
+        </Dialog>
       </div>
+      <CommandPalette open={paletteOpen} actions={actions} onClose={() => setPaletteOpen(false)} />
     </MotionConfig>
   );
 }

@@ -73,7 +73,7 @@ try {
     $electron = Join-Path $runtime 'electron'
     New-Item -ItemType Directory -Path $runtime -Force | Out-Null
     Copy-Directory "$PSScriptRoot\ui\dist" "$runtime\ui"
-    Copy-Item -LiteralPath 'ui\window.cjs' -Destination "$runtime\ui"
+    Copy-Item -LiteralPath 'ui\window.cjs', 'ui\window-state.cjs' -Destination "$runtime\ui"
     $ffmpeg = Get-ChildItem .venv/Lib/site-packages/imageio_ffmpeg/binaries -Filter 'ffmpeg*.exe' | Select-Object -First 1
     Copy-Item -LiteralPath $ffmpeg.FullName -Destination "$runtime\ffmpeg.exe"
     Copy-Item -LiteralPath $icon -Destination $runtime

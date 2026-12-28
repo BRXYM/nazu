@@ -1,6 +1,20 @@
 from contextlib import closing
 import json
+from pathlib import Path
 import sqlite3
+from tempfile import NamedTemporaryFile
+
+
+def atomic_write(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False, mode='w', encoding='utf8') as output:
+        temporary = Path(output.name)
+        output.write(text)
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def read_data(legacy):

@@ -82,25 +82,42 @@ class SearchService:
 
 
 class Registry:
-    def __init__(self, path=DATA_DIR / 'search-services.json'):
+    def __init__(self, path=DATA_DIR / 'search-services.json', settings=None):
         self.path = path
+        self.settings = settings
         self.preference = path.with_name('preferred-search.txt')
         self.items = {}
-        if path.is_file():
-            for item in json.loads(path.read_text(encoding='utf8')):
+        if settings is not None:
+            rows = settings.get('searchServices') or []
+        elif path.is_file():
+            rows = json.loads(path.read_text(encoding='utf8'))
+        else:
+            rows = []
+        for item in rows:
+            try:
                 service = SearchService(**item)
-                self.items[service.key] = service
+            except (TypeError, ValueError):
+                continue
+            self.items[service.key] = service
+
+    def preferred_key(self):
+        if self.settings is not None:
+            return self.settings.get('preferredSource')
+        if self.preference.is_file():
+            return self.preference.read_text(encoding='utf8').strip()
+        return None
 
     @property
     def preferred(self):
-        if self.preference.is_file():
-            return self.items.get(self.preference.read_text(encoding='utf8').strip())
-        return None
+        key = self.preferred_key()
+        return self.items.get(key) if key else None
 
     def select(self, key):
         if key and key != 'bilibili' and key not in self.items:
             raise ValueError('搜索服务不存在')
         atomic_write(self.preference, key)
+        if self.settings is not None:
+            self.settings.update(preferredSource=key)
 
     def update(self, service=None, remove=None):
         items = dict(self.items)
@@ -110,4 +127,6 @@ class Registry:
             items.pop(remove, None)
         config = [dict(name=item.name, base=item.base) for item in items.values()]
         atomic_write(self.path, json.dumps(config, ensure_ascii=False))
+        if self.settings is not None:
+            self.settings.update(searchServices=config)
         self.items = items
