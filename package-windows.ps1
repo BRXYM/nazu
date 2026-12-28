@@ -42,9 +42,9 @@ try {
     $version = (Get-Content -LiteralPath "$PSScriptRoot\VERSION" -Raw).Trim()
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid VERSION' }
     $dist = Join-Path $distRoot $version
-    $bundle = Join-Path $dist 'Nazu'
+    $bundle = Join-Path $dist 'Sumi'
     $portableMarker = Join-Path $bundle 'portable.flag'
-    $portableZip = Join-Path $dist 'Nazu-Portable-x64.zip'
+    $portableZip = Join-Path $dist 'Sumi-Portable-x64.zip'
     foreach ($target in @($distRoot, $dist, $bundle)) {
         $existing = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
         if ($existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -65,7 +65,7 @@ try {
     $icon = Join-Path $work 'app.ico'
     & "$PSScriptRoot\windows\make-icon.ps1" -OutputPath $icon
     Invoke-Checked $python @('-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed', '--noupx',
-        '--name', 'Nazu', '--distpath', $dist, '--workpath', "$work\pyinstaller", '--specpath', $work,
+        '--name', 'Sumi', '--distpath', $dist, '--workpath', "$work\pyinstaller", '--specpath', $work,
         '--collect-submodules', 'winrt', '--exclude-module', 'imageio_ffmpeg',
         '--icon', $icon, '--version-file', $versionInfo, 'main.py')
 
@@ -87,18 +87,18 @@ try {
     Copy-Directory "$PSScriptRoot\ui\node_modules\electron\dist" $electron
     Copy-Item -LiteralPath 'ui\shell.cjs' -Destination "$runtime\ui"
     Remove-Item -LiteralPath $portableMarker -Force -ErrorAction SilentlyContinue
-    $installer = Join-Path $dist 'Nazu-Setup-x64.exe'
+    $installer = Join-Path $dist 'Sumi-Setup-x64.exe'
     Invoke-Checked $compiler @('/V2', '/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DAPP_FILES=$bundle", "/DPACKAGE_OUT=$installer",
         "$PSScriptRoot\windows\installer.nsi")
-    [IO.File]::WriteAllText($portableMarker, "Portable mode. Runtime data is stored in the data folder next to Nazu.exe.`r`n", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($portableMarker, "Portable mode. Runtime data is stored in the data folder next to Sumi.exe.`r`n", [Text.UTF8Encoding]::new($false))
     Remove-Item -LiteralPath $portableZip -Force -ErrorAction SilentlyContinue
     Push-Location $dist
     try {
-        Invoke-Checked $sevenZip @('a', '-tzip', '-mx=5', '-y', $portableZip, 'Nazu')
+        Invoke-Checked $sevenZip @('a', '-tzip', '-mx=5', '-y', $portableZip, 'Sumi')
     }
     finally {
         Pop-Location
     }
-    Get-Item -LiteralPath $installer, $portableZip, "$bundle\Nazu.exe" | Select-Object FullName, Length
+    Get-Item -LiteralPath $installer, $portableZip, "$bundle\Sumi.exe" | Select-Object FullName, Length
 }
 finally { Pop-Location }

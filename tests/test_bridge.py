@@ -67,7 +67,7 @@ class HandoffTests(unittest.IsolatedAsyncioTestCase):
         self.bridge.stop_engine.assert_awaited_once()
 
     async def test_playback_failure_restores_netease(self):
-        self.bridge.engine.call.side_effect = RuntimeError('Nazu unavailable')
+        self.bridge.engine.call.side_effect = RuntimeError('Sumi unavailable')
         with self.assertRaisesRegex(RuntimeError, 'unavailable'):
             await self.take_over()
         self.assertEqual(self.ops, ['pause', 'play'])

@@ -20,7 +20,7 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
             (legacy / 'playlists.json').write_text('{"version":1,"playlists":[]}', encoding='utf8')
             (legacy / 'logs' / 'playlist.log').write_text('log', encoding='utf8')
             current = migrate_data_dir(base)
-            self.assertEqual(current, base / 'Nazu')
+            self.assertEqual(current, base / 'Sumi')
             self.assertFalse(legacy.exists())
             self.assertEqual((current / 'playlists.json').read_text(encoding='utf8'), '{"version":1,"playlists":[]}')
             self.assertTrue((current / 'logs' / 'playlist.log').is_file())
@@ -32,25 +32,38 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
             legacy.mkdir()
             (legacy / 'playlists.json').write_text('{"version":1,"playlists":[]}', encoding='utf8')
             current = migrate_data_dir(base)
-            self.assertEqual(current, base / 'Nazu')
+            self.assertEqual(current, base / 'Sumi')
             self.assertFalse(legacy.exists())
             self.assertTrue((current / 'playlists.json').is_file())
+
+    def test_nazu_data_directory_migration(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            legacy = base / 'Nazu'
+            legacy.mkdir()
+            (legacy / 'playlists.sqlite3').write_bytes(b'sqlite')
+            (legacy / 'search-rule.txt').write_text('1', encoding='utf8')
+            current = migrate_data_dir(base)
+            self.assertEqual(current, base / 'Sumi')
+            self.assertFalse(legacy.exists())
+            self.assertEqual((current / 'playlists.sqlite3').read_bytes(), b'sqlite')
+            self.assertTrue((current / 'search-rule.txt').is_file())
 
     def test_portable_data_directory(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            app = root / 'Nazu'
+            app = root / 'Sumi'
             app.mkdir()
             base = root / 'local'
-            self.assertEqual(resolve_data_dir(app, True, base), base / 'Nazu')
+            self.assertEqual(resolve_data_dir(app, True, base), base / 'Sumi')
             (app / 'portable.flag').write_text('portable', encoding='utf8')
             self.assertEqual(resolve_data_dir(app, True, base), app / 'data')
-            self.assertEqual(resolve_data_dir(app, False, base), base / 'Nazu')
+            self.assertEqual(resolve_data_dir(app, False, base), base / 'Sumi')
 
     def test_existing_data_directory_is_not_overwritten(self):
         with TemporaryDirectory() as temp:
             base = Path(temp)
-            current = base / 'Nazu'
+            current = base / 'Sumi'
             legacy = base / 'Daizou'
             current.mkdir()
             legacy.mkdir()

@@ -375,7 +375,7 @@ class DesktopService:
         try:
             await engine.start(f'http://127.0.0.1:{port}', self.token)
             await engine.call('ping')
-            if os.environ.get('NAZU_DIAG'):
+            if os.environ.get('SUMI_DIAG'):
                 return
             if self.state['musicFolder']:
                 try:

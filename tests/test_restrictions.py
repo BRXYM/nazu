@@ -213,7 +213,7 @@ class RestrictionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.c.engine.call.await_args.kwargs['url'], direct['audioUrl'])
         self.assertEqual(self.c.engine.call.await_args.kwargs['offset'], 37)
         self.assertTrue(self.c.owned)
-        self.assertTrue(self.c.current_status.startswith('Nazu 正在播放'))
+        self.assertTrue(self.c.current_status.startswith('Sumi 正在播放'))
         self.c.cache.prepare.assert_not_called()
 
     async def test_other_player_without_position_starts_at_zero(self):

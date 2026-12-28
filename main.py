@@ -18,14 +18,14 @@ from sources import DATA_DIR, LOG_DIR, PACKAGED
 async def diagnose():
     import os
     from tempfile import TemporaryDirectory
-    os.environ['NAZU_DIAG'] = '1'
+    os.environ['SUMI_DIAG'] = '1'
     with TemporaryDirectory() as folder:
         await DesktopService(Library(Path(folder) / 'playlists.json')).run(DEFAULT_PORT, False)
-    return 'Nazu 桌面窗口与音频引擎可用'
+    return 'Sumi 桌面窗口与音频引擎可用'
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Nazu")
+    parser = argparse.ArgumentParser(description="Sumi")
     parser.add_argument('--diagnose', type=Path, metavar='报告文件', help='检查桌面界面和播放组件')
     parser.add_argument('--api', action='store_true', help='启动时启用本机音频接口')
     parser.add_argument('--api-port', type=int, default=DEFAULT_PORT, help='本机音频接口的端口')
@@ -50,22 +50,22 @@ def main():
     kernel.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
     kernel.CreateMutexW.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    handle = kernel.CreateMutexW(None, False, 'Local\\NazuPlaylist')
+    handle = kernel.CreateMutexW(None, False, 'Local\\SumiPlaylist')
     duplicate = ctypes.get_last_error() == 183
     install_handle = None
     try:
         if duplicate:
-            ctypes.windll.user32.MessageBoxW(None, '播放器已经启动。', 'Nazu', 64)
+            ctypes.windll.user32.MessageBoxW(None, '播放器已经启动。', 'Sumi', 64)
             return 0
         if PACKAGED:
-            install_handle = kernel.CreateMutexW(None, False, 'Local\\NazuPackaged')
+            install_handle = kernel.CreateMutexW(None, False, 'Local\\SumiPackaged')
         try:
             library = Library(DATA_DIR / 'playlists.json')
             asyncio.run(DesktopService(library, args.source_id).run(args.api_port, args.api))
             return 0
         except Exception as error:
             logging.exception('Startup failed')
-            ctypes.windll.user32.MessageBoxW(None, str(error), 'Nazu', 16)
+            ctypes.windll.user32.MessageBoxW(None, str(error), 'Sumi', 16)
             return 1
     finally:
         if install_handle:

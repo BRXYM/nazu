@@ -16,10 +16,10 @@ def data_base():
 
 
 def migrate_data_dir(base):
-    current = base / 'Nazu'
+    current = base / 'Sumi'
     if current.exists():
         return current
-    for name in ('Daizou', 'CloudMusicBiu'):
+    for name in ('Nazu', 'Daizou', 'CloudMusicBiu'):
         legacy = base / name
         if not legacy.is_dir():
             continue
@@ -49,7 +49,7 @@ def migrate_legacy_data():
     return DATA_DIR
 
 
-DATA_DIR = data_base() / 'Nazu'
+DATA_DIR = data_base() / 'Sumi'
 LOG_DIR = DATA_DIR / 'logs'
 RUNTIME = APP_DIR / 'runtime' if PACKAGED else ROOT / '.runtime'
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
