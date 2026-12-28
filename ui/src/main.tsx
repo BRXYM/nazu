@@ -30,6 +30,7 @@ import {
   FolderOpen,
   Pencil,
   Disc3,
+  Star,
 } from "lucide-react";
 import { Button } from "./button";
 import "./style.css";
@@ -123,6 +124,64 @@ const rankRules = [
     hint: "在匹配当前曲目的候选中，优先选择时长最接近原曲的版本",
   },
 ];
+function uploaderKey(name = "") {
+  return name.normalize("NFKC").trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+function UploaderEditor({
+  uploaders,
+  text,
+  onChange,
+  onSave,
+  rows = 3,
+}: {
+  uploaders: string[];
+  text: string;
+  onChange: (value: string) => void;
+  onSave: () => Promise<boolean>;
+  rows?: number;
+}) {
+  const [saving, setSaving] = useState(false);
+  async function save() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave();
+    } finally {
+      setSaving(false);
+    }
+  }
+  const names = uploaders.join("、");
+  return (
+    <div className="uploader-setting">
+      <div className="uploader-heading">
+        <b>
+          <Star size={15} />
+          优先 UP 主
+        </b>
+        <small>{uploaders.length ? `已设置 ${uploaders.length} 个` : "尚未设置"}</small>
+      </div>
+      <small>
+        每行一个 B 站 UP 主名称，也可用逗号分隔。保存后，搜索、自动匹配和接力播放会优先挑选这些
+        UP 主的可用音轨；没有可用匹配时再回退到其他 UP 主。
+      </small>
+      <textarea
+        rows={rows}
+        aria-label="优先 UP 主列表"
+        value={text}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={"每行一个 UP 主名称\n例如：音乐UP主"}
+      />
+      <div className="uploader-actions">
+        <Button size="sm" variant="secondary" disabled={saving} onClick={save}>
+          {saving ? "保存中…" : "保存优先 UP 主"}
+        </Button>
+        <small className="truncate" title={names}>
+          {uploaders.length ? `当前：${names}` : "当前尚未设置优先 UP 主"}
+        </small>
+      </div>
+    </div>
+  );
+}
 function plays(value = 0) {
   if (value >= 100000000) return (value / 100000000).toFixed(1).replace(/\.0$/, "") + " 亿";
   if (value >= 10000) return (value / 10000).toFixed(1).replace(/\.0$/, "") + " 万";
@@ -212,6 +271,14 @@ function App() {
       notify(String(e));
     }
   }
+  async function saveUploaders() {
+    const data = await send("preferredUploaders", uploaderText);
+    if (data) {
+      notify("已保存优先 UP 主，下次搜索生效");
+      return true;
+    }
+    return false;
+  }
   function go(id: number) {
     expand(false);
     setPage(id);
@@ -258,6 +325,12 @@ function App() {
   if (!state || !list) return <main>{message || "正在打开歌单…"}</main>;
   const collection = state.collection;
   const picks = Object.values(basket);
+  const preferredKeys = new Set((state.preferredUploaders || []).map(uploaderKey));
+  const isPreferredUploader = (author = "") => {
+    const key = uploaderKey(author);
+    return !!key && preferredKeys.has(key);
+  };
+  const uploaderNames = (state.preferredUploaders || []).join("、");
   async function loadCollection(id: string) {
     setFetching(true);
     const result = await send("collection", {
@@ -335,6 +408,8 @@ function App() {
           compact={compact}
           collapse={() => setCompact(!compact)}
           settings={() => go(4)}
+          uploaders={() => show("uploaders")}
+          uploaderCount={state.preferredUploaders?.length || 0}
 
           menus={{
             文件: [
@@ -439,6 +514,30 @@ function App() {
                   : "独立音乐播放器 · Electron + React · Web Audio"}
               </p>
               <Button onClick={() => show("")}>知道了</Button>
+            </div>
+          </div>
+        )}
+        {modal === "uploaders" && (
+          <div className="overlay">
+            <div className="dialog uploader-dialog">
+              <UploaderEditor
+                uploaders={state.preferredUploaders || []}
+                text={uploaderText}
+                onChange={setUploaderText}
+                onSave={async () => {
+                  if (await saveUploaders()) {
+                    show("");
+                    return true;
+                  }
+                  return false;
+                }}
+                rows={5}
+              />
+              <section>
+                <Button variant="secondary" onClick={() => show("")}>
+                  关闭
+                </Button>
+              </section>
             </div>
           </div>
         )}
@@ -604,22 +703,31 @@ function App() {
                 <small className="truncate">添加到 · {list.name}</small>
               </section>
               {source === "bilibili" && (
-                <section className="search-rule">
-                  <small>搜索规则</small>
-                  <select
-                    aria-label="搜索排序规则"
-                    value={state.searchRule || "balanced"}
-                    onChange={(e) => send("searchRule", e.target.value)}
-                  >
-                    {rankRules.map((rule) => (
-                      <option key={rule.value} value={rule.value}>
-                        {rule.label}
-                      </option>
-                    ))}
-                  </select>
-                  <small className="truncate" title={rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}>
-                    {rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}
-                  </small>
+                <section className="search-preferences">
+                  <div className="search-rule">
+                    <small>搜索规则</small>
+                    <select
+                      aria-label="搜索排序规则"
+                      value={state.searchRule || "balanced"}
+                      onChange={(e) => send("searchRule", e.target.value)}
+                    >
+                      {rankRules.map((rule) => (
+                        <option key={rule.value} value={rule.value}>
+                          {rule.label}
+                        </option>
+                      ))}
+                    </select>
+                    <small className="truncate" title={rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}>
+                      {rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}
+                    </small>
+                  </div>
+                  <UploaderEditor
+                    uploaders={state.preferredUploaders || []}
+                    text={uploaderText}
+                    onChange={setUploaderText}
+                    onSave={saveUploaders}
+                    rows={2}
+                  />
                 </section>
               )}
             </>
@@ -669,22 +777,39 @@ function App() {
                 <input type="checkbox" checked={relay} onChange={(e) => setRelay(e.target.checked)} />
                 顶部搜索命中当前歌曲时自动接力，播完通知原播放器切到下一首
               </label>
-              <div className="search-rule">
-                <small>搜索规则</small>
-                <select
-                  aria-label="跟随搜索排序规则"
-                  value={state.searchRule || "balanced"}
-                  onChange={(e) => send("searchRule", e.target.value)}
+              <div className="follow-preferences">
+                <div className="search-rule">
+                  <small>搜索规则</small>
+                  <select
+                    aria-label="跟随搜索排序规则"
+                    value={state.searchRule || "balanced"}
+                    onChange={(e) => send("searchRule", e.target.value)}
+                  >
+                    {rankRules.map((rule) => (
+                      <option key={rule.value} value={rule.value}>
+                        {rule.label}
+                      </option>
+                    ))}
+                  </select>
+                  <small className="truncate" title={rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}>
+                    {rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="uploader-shortcut"
+                  title={uploaderNames ? `优先 UP 主：${uploaderNames}` : "设置优先 UP 主"}
+                  onClick={() => show("uploaders")}
                 >
-                  {rankRules.map((rule) => (
-                    <option key={rule.value} value={rule.value}>
-                      {rule.label}
-                    </option>
-                  ))}
-                </select>
-                <small className="truncate" title={rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}>
-                  {rankRules.find((rule) => rule.value === (state.searchRule || "balanced"))?.hint}
-                </small>
+                  <Star size={14} />
+                  <span>优先 UP 主</span>
+                  <small>
+                    {state.preferredUploaders?.length
+                      ? `${state.preferredUploaders.length} 个：${uploaderNames}`
+                      : "未设置"}
+                  </small>
+                  <Pencil size={13} />
+                </button>
               </div>
               <div className="candidate-heading">
                 <strong>候选音源{tracks.length > 0 && <small> {tracks.length}</small>}</strong>
@@ -756,6 +881,9 @@ function App() {
                           ? "网易云 · "
                           : ""}
                       {song.author}
+                      {isPreferredUploader(song.author) && (
+                        <small className="preferred-badge">优先 UP 主</small>
+                      )}
                     </span>
                     <span title={song.play ? `播放 ${song.play}` : undefined}>
                       {clock(song.duration)}
@@ -978,6 +1106,13 @@ function App() {
           )}
           {page === 4 && (
             <>
+              <UploaderEditor
+                uploaders={state.preferredUploaders || []}
+                text={uploaderText}
+                onChange={setUploaderText}
+                onSave={saveUploaders}
+                rows={4}
+              />
               <strong>哔哩哔哩网页登录</strong>
               <p>搜索复用 Sumi 内的 B 站网页会话。登录后关闭网页并刷新状态。播放时直接使用 B 站视频音轨，也可使用授权媒体库或本地缓存。</p>
               <section>
@@ -986,36 +1121,6 @@ function App() {
                 <Button variant="ghost" onClick={() => send("bili-logout")}>清除登录</Button>
                 <small>{state.biliStatus || "尚未检查"}</small>
               </section>
-              <div className="uploader-setting">
-                <b>优先 UP 主</b>
-                <small>
-                  每行一个 UP 主名称，也可用逗号分隔。自动匹配和搜索结果会优先选择这些 UP
-                  主的可用音轨；没有可用匹配时再按搜索规则选择。
-                </small>
-                <textarea
-                  rows={4}
-                  aria-label="优先 UP 主列表"
-                  value={uploaderText}
-                  onChange={(e) => setUploaderText(e.target.value)}
-                  placeholder={"每行一个 UP 主名称\n例如：音乐UP主"}
-                />
-                <div className="uploader-actions">
-                  <Button
-                    variant="secondary"
-                    onClick={async () => {
-                      if (await send("preferredUploaders", uploaderText))
-                        notify("已保存优先 UP 主");
-                    }}
-                  >
-                    保存优先 UP 主
-                  </Button>
-                  <small className="truncate">
-                    {state.preferredUploaders?.length
-                      ? `已设置 ${state.preferredUploaders.length} 个：${state.preferredUploaders.join("、")}`
-                      : "尚未设置优先 UP 主"}
-                  </small>
-                </div>
-              </div>
               <section>
                 <b>B 站视频对应的授权媒体库</b>
                 <select value={state.videoLibrary} onChange={(e) => send("videoLibrary", e.target.value)}>
@@ -1285,7 +1390,7 @@ function App() {
           </div>
         </footer>
         {message && <div className="toast">{message}</div>}
-        {modal && modal !== "help" && modal !== "about" && (
+        {modal && modal !== "help" && modal !== "about" && modal !== "uploaders" && (
           <div className="overlay">
             <form
               className="dialog"

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, type ReactNode } from "react";
-import { Copy, Minus, Square, X, PanelLeft, Settings } from "lucide-react";
+import { Copy, Minus, Square, X, PanelLeft, Settings, Star } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
 declare global {
@@ -20,6 +20,8 @@ type Props = {
   collapse: () => void;
   compact: boolean;
   settings: () => void;
+  uploaders: () => void;
+  uploaderCount: number;
 };
 export function TitleBar({
   children,
@@ -27,6 +29,8 @@ export function TitleBar({
   collapse,
   compact,
   settings,
+  uploaders,
+  uploaderCount,
 }: Props) {
   const [open, setOpen] = useState("");
   const [max, setMax] = useState(false);
@@ -98,6 +102,16 @@ export function TitleBar({
       </div>
       {children}
       <div className="tools">
+        <button
+          type="button"
+          className="uploader-tool"
+          title={uploaderCount ? `优先 UP 主（已设置 ${uploaderCount} 个）` : "设置优先 UP 主"}
+          onClick={uploaders}
+        >
+          <Star size={15} />
+          <span>优先 UP 主</span>
+          {uploaderCount > 0 && <i>{uploaderCount}</i>}
+        </button>
         <button title="设置" onClick={settings}>
           <Settings size={17} />
         </button>

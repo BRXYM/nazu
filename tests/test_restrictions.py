@@ -400,6 +400,29 @@ class RestrictionTests(unittest.IsolatedAsyncioTestCase):
         await self.c.rank_candidates(self.current, [popular, preferred])
         self.assertEqual(self.c.take_over.await_args.args[1], popular)
 
+    def test_search_results_always_prioritize_preferred_uploaders(self):
+        from desktop_service import order_search_results
+        popular = Song('BV1xx411c7mD', '测试曲 作者', '其他UP', 180, play=5000000)
+        preferred_low = Song('BV1xx411c7mE', '测试曲 作者', '优先UP', 180, play=10)
+        other = Song('BV1xx411c7mF', '另一首', '其他UP2', 180, play=100)
+        self.assertEqual(order_search_results([popular, preferred_low, other], ['优先UP']),
+                         [preferred_low, popular, other])
+
+        class Follow:
+            def ranked_candidates(self, upstream, songs):
+                return [songs[2], songs[0], songs[1]]
+
+        self.assertEqual(order_search_results([popular, preferred_low, other], ['优先UP'],
+                                              follow=Follow(), upstream=None),
+                         [preferred_low, other, popular])
+        self.assertEqual(order_search_results([popular, preferred_low, other], [], 'popular',
+                                              follow=Follow(), upstream=None),
+                         [other, popular, preferred_low])
+        preferred_high = Song('BV1xx411c7mG', '测试曲 作者', '优先UP', 180, play=30)
+        self.assertEqual(order_search_results([popular, preferred_low, preferred_high, other],
+                                              ['优先UP'], 'popular'),
+                         [preferred_high, preferred_low, popular, other])
+
     def test_preferred_uploader_shortlist_and_result_ordering(self):
         track = replace(self.current, state='playing', position=12)
         others = [Song(f'BV1xx411c7m{chr(48 + index)}', f'测试曲 作者 版本{index}', f'其他UP{index}',

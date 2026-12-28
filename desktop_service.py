@@ -51,6 +51,23 @@ def normalize_uploaders(value):
     return result
 
 
+def order_search_results(songs, preferred_uploaders=(), rule='balanced', follow=None, upstream=None):
+    """Keep preferred uploaders at the top of Bilibili search results."""
+    if follow:
+        songs = follow.ranked_candidates(upstream, songs)
+    preferred = {normalized(name) for name in preferred_uploaders}
+    if preferred:
+        if follow or rule != 'popular':
+            songs = sorted(songs, key=lambda song: (
+                0 if normalized(song.author or '') in preferred else 1))
+        else:
+            songs = sorted(songs, key=lambda song: (
+                0 if normalized(song.author or '') in preferred else 1, -song.play))
+    elif rule == 'popular' and not follow:
+        songs = sorted(songs, key=lambda song: -song.play)
+    return songs
+
+
 class DesktopService:
     def __init__(self, library, source_id=None):
         self.library = library
@@ -239,13 +256,8 @@ class DesktopService:
             self.event('results', ([], 0))
             songs, index = await source.search(value['query'])
             if value['source'] == 'bilibili':
-                if follow:
-                    songs = follow.ranked_candidates(upstream, songs)
-                elif player.search_rule == 'popular' or player.preferred_uploaders:
-                    preferred = {normalized(name) for name in player.preferred_uploaders}
-                    songs = sorted(songs, key=lambda song: (
-                        0 if normalized(song.author or '') in preferred else 1,
-                        -song.play if player.search_rule == 'popular' else 0))
+                songs = order_search_results(
+                    songs, player.preferred_uploaders, player.search_rule, follow, upstream)
             self.event('results', (songs, index))
             if (upstream and upstream.state == 'playing' and player.follow is follow
                     and value['query'].strip() and value.get('relay') is True):
