@@ -30,6 +30,7 @@ class Song:
     media_url: str = ""
     refreshable: bool = False
     play: int = 0
+    author_mid: str = ""
 
     @property
     def key(self):
@@ -43,9 +44,10 @@ class Song:
             play = max(0, int(float(result.get('play', 0))))
         except (ValueError, TypeError):
             play = 0
+        author_mid = result.get('author_mid') or result.get('mid') or result.get('uploader_mid') or ''
         return cls(result['bvid'], result.get('title') or result['bvid'], result.get('author') or '',
                    duration_seconds(result.get('duration', 0)), int(result.get('page', 1)),
-                   play=play)
+                   play=play, author_mid=str(author_mid).strip())
 
 
 @dataclass(frozen=True)

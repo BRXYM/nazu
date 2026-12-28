@@ -449,8 +449,11 @@ class RestrictionTests(unittest.IsolatedAsyncioTestCase):
         import pathlib
         import tempfile
         from desktop_service import DesktopService, normalize_uploaders
-        self.assertEqual(normalize_uploaders('UP甲, up乙\nUP甲，UP丙'), ['UP甲', 'up乙', 'UP丙'])
-        self.assertEqual(normalize_uploaders(['UP甲', 'up甲', ' UP乙 ']), ['UP甲', 'UP乙'])
+        legacy = [{'mid': '', 'name': 'UP甲'}, {'mid': '', 'name': 'up乙'}]
+        self.assertEqual(normalize_uploaders('UP甲, up乙\nUP甲，UP丙'),
+                         [*legacy, {'mid': '', 'name': 'UP丙'}])
+        self.assertEqual(normalize_uploaders(['UP甲', 'up甲', ' UP乙 ']),
+                         [{'mid': '', 'name': 'UP甲'}, {'mid': '', 'name': 'UP乙'}])
         self.assertEqual(normalize_uploaders(''), [])
         service = object.__new__(DesktopService)
         service.library = Mock()
@@ -464,9 +467,9 @@ class RestrictionTests(unittest.IsolatedAsyncioTestCase):
             service.uploader_setting = pathlib.Path(folder) / 'preferred-uploaders.txt'
             await service.dispatch({'action': 'preferredUploaders', 'value': 'UP甲\nup乙，UP甲'})
             self.assertEqual(service.uploader_setting.read_text(encoding='utf8'), 'UP甲\nup乙')
-        self.assertEqual(service.player.preferred_uploaders, ['UP甲', 'up乙'])
-        self.assertEqual(service.player.follow.preferred_uploaders, ['UP甲', 'up乙'])
-        service.event.assert_called_once_with('preferredUploaders', ['UP甲', 'up乙'])
+        self.assertEqual(service.player.preferred_uploaders, legacy)
+        self.assertEqual(service.player.follow.preferred_uploaders, legacy)
+        service.event.assert_called_once_with('preferredUploaders', legacy)
         service.player.follow.action.assert_awaited_once_with('retry')
 
     async def test_direct_stream_alignment_uses_remote_audio(self):

@@ -110,13 +110,15 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
     async def test_web_video_search_and_authorized_library(self):
         player = Mock()
         player.engine.call = AsyncMock(return_value=[
-            {'bvid': 'BV1BZbSzZEGT', 'title': '测试视频', 'author': '作者', 'duration': '03:05', 'play': 10429203},
+            {'bvid': 'BV1BZbSzZEGT', 'title': '测试视频', 'author': '作者', 'author_mid': '778899',
+             'duration': '03:05', 'play': 10429203},
             {'bvid': 'invalid', 'title': '忽略'}])
         provider = Bilibili(player)
         songs, _ = await provider.search('测试 视频')
         self.assertEqual(len(songs), 1)
         self.assertEqual(songs[0].duration, 185)
         self.assertEqual(songs[0].play, 10429203)
+        self.assertEqual(songs[0].author_mid, '778899')
         player.engine.call.assert_awaited_once_with('bili-search', query='测试 视频', timeout=23)
         local = player.sources.get.return_value
         local.scanned, local.entries, local.imported = True, {}, ()
@@ -128,7 +130,7 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
         player.engine.call.reset_mock()
         player.engine.call.return_value = {
             'audioUrl': 'https://cn-ls.bilivideo.com/audio.m4s', 'duration': 185.4, 'page': 1,
-            'cid': 42, 'cover': 'http://i0.hdslb.com/cover.jpg',
+            'cid': 42, 'author_mid': '778899', 'cover': 'http://i0.hdslb.com/cover.jpg',
         }
         stream = await provider.resolve(songs[0])
         player.engine.call.assert_awaited_once_with(
@@ -136,7 +138,26 @@ class SourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stream['direct'])
         self.assertEqual(stream['audioUrl'], 'https://cn-ls.bilivideo.com/audio.m4s')
         self.assertEqual(stream['duration'], 185)
+        self.assertEqual(stream['author_mid'], '778899')
         self.assertEqual(stream['cover'], 'https://i0.hdslb.com/cover.jpg')
+
+    async def test_bilibili_uploader_search_is_cleaned_and_keeps_unique_mids(self):
+        player = Mock()
+        player.engine.call = AsyncMock(return_value=[
+            {'mid': '1475762', 'name': '音乐', 'info': '600粉丝 · 0个视频'},
+            {'mid': 1475762, 'name': '重复'},
+            {'mid': 'bad', 'name': '忽略'},
+            {'mid': '32708543', 'name': '大家的音乐机\n', 'info': '160万粉丝'},
+            {'mid': '607217518', 'name': ''},
+        ])
+        provider = Bilibili(player)
+        self.assertEqual(await provider.search_uploaders(' 音乐 '), [
+            {'mid': '1475762', 'name': '音乐', 'info': '600粉丝 · 0个视频'},
+            {'mid': '32708543', 'name': '大家的音乐机', 'info': '160万粉丝'},
+        ])
+        player.engine.call.assert_awaited_once_with('bili-uploader-search', query='音乐', timeout=25)
+        self.assertEqual(await provider.search_uploaders('  '), [])
+        player.engine.call.assert_awaited_once()
 
     async def test_bilibili_resolve_rejects_missing_or_foreign_audio(self):
         player = Mock()

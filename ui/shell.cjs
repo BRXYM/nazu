@@ -160,7 +160,8 @@ app
       const value = {
         bvid, page: current.page || pageNumber, cid: current.cid, audioUrl: chosen.url,
         duration: Number(current.duration || video.duration || data.dash?.duration || 0),
-        title: video.title || bvid, author: video.owner?.name || "", cover: video.pic || "",
+        title: video.title || bvid, author: video.owner?.name || "",
+        author_mid: String(video.owner?.mid || ""), cover: video.pic || "",
         codecs: String(chosen.codecs || chosen.codecid || ""), bandwidth: Number(chosen.bandwidth) || 0,
       };
       videoCache.set(cacheKey, { at: Date.now(), value });
@@ -218,8 +219,16 @@ app
               const play = card.querySelector('.bili-video-card__stats--item')?.textContent ||
                 card.querySelector('.bili-video-card__stats__play, .play')?.textContent ||
                 stats?.innerText?.split(/\\r?\\n/)[0] || '';
+              const authorEl = card.querySelector('.bili-video-card__info--author, .up-name');
+              const authorLink = authorEl?.closest('a[href*="space.bilibili.com"]') ||
+                card.querySelector('a[href*="space.bilibili.com"]');
+              const authorMid = authorLink?.href?.match(/space[.]bilibili[.]com[/](\\d+)/)?.[1] || '';
+              const author = authorEl?.textContent?.trim() ||
+                authorLink?.querySelector('span')?.textContent?.trim() ||
+                authorLink?.textContent?.trim().split('·')[0].trim() || '';
               rows.push({bvid, title: title.trim().slice(0, 250),
-                author: card.querySelector('.bili-video-card__info--author, .up-name')?.textContent?.trim() || '',
+                author,
+                author_mid: authorMid,
                 duration: card.querySelector('.bili-video-card__stats__duration, .duration')?.textContent?.trim() || '',
                 play: parseViews(play)});
               if (rows.length >= 30) break;
@@ -232,6 +241,42 @@ app
         throw Error("未读取到视频列表");
       } catch {
         throw Error("B 站搜索页不可用，请在设置中检查登录或完成网页验证");
+      } finally {
+        clearTimeout(timeout);
+        if (!win.isDestroyed()) win.destroy();
+      }
+    }
+    async function searchUploaders(query) {
+      const win = siteWindow(false);
+      const url = new URL("https://search.bilibili.com/upuser");
+      url.searchParams.set("keyword", String(query).slice(0, 80));
+      const timeout = setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 19000);
+      try {
+        await win.loadURL(url.href);
+        for (let i = 0; i < 24; i++) {
+          const result = await win.webContents.executeJavaScript(`(() => {
+            const clean = text => String(text || '').replace(/\\s+/g, ' ').trim();
+            const rows = [];
+            for (const card of document.querySelectorAll('.b-user-info-card, .bili-user-card')) {
+              const link = card.querySelector('a[href*="space.bilibili.com"]');
+              const mid = link?.href?.match(/space[.]bilibili[.]com[/](\\d+)/)?.[1] || '';
+              const nameEl = card.querySelector('h2 a[href*="space.bilibili.com"], h2 a, .bili-user-card__name, .user-name');
+              const name = clean(nameEl?.getAttribute('title') || nameEl?.textContent || '');
+              if (!mid || !name || rows.some(row => row.mid === mid)) continue;
+              const info = clean(card.querySelector('p.text2, p.b_text, .bili-user-card__info, .user-info')?.textContent || '');
+              rows.push({mid, name: name.slice(0, 60), info: info.slice(0, 160)});
+              if (rows.length >= 24) break;
+            }
+            return {rows, empty: /没有找到相关|没有搜索结果|暂无搜索结果|未找到相关/.test(document.body.innerText || '')};
+          })()`);
+          if (result.rows.length || result.empty) return result.rows;
+          await new Promise(resolve => setTimeout(resolve, 350));
+        }
+        throw Error("未读取到 UP 主列表");
+      } catch (error) {
+        throw Error(error?.message?.includes("UP 主列表")
+          ? "B 站搜索页未返回 UP 主"
+          : "B 站 UP 主搜索不可用，请在设置中检查登录或完成网页验证");
       } finally {
         clearTimeout(timeout);
         if (!win.isDestroyed()) win.destroy();
@@ -284,6 +329,8 @@ app
           return "未登录";
         case "bili-search":
           return searchVideos(args.query);
+        case "bili-uploader-search":
+          return searchUploaders(args.query);
         case "bili-resolve":
           return resolveVideo(args.bvid, args.page);
         case "close":

@@ -4,7 +4,6 @@ import hmac
 import json
 import os
 from pathlib import Path
-import re
 import httpx
 import secrets
 import sqlite3
@@ -17,52 +16,25 @@ from library import Song
 from external import SearchService
 from controller import RANK_RULES
 from favorites import collection, folders
-from netease import normalized
 from player import Player
 from sources import DATA_DIR, ROOT, PACKAGED, RUNTIME
-
-
-def normalize_uploaders(value):
-    if value is None:
-        values = []
-    elif isinstance(value, str):
-        values = re.split(r'[\r\n,，]+', value)
-    elif isinstance(value, (list, tuple)):
-        values = value
-    else:
-        raise ValueError('优先 UP 主格式无效')
-    result = []
-    seen = set()
-    for item in values:
-        if not isinstance(item, str):
-            continue
-        name = item.strip()
-        if not name:
-            continue
-        if len(name) > 60:
-            raise ValueError('UP 主名称不能超过 60 个字符')
-        key = normalized(name)
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        result.append(name)
-        if len(result) > 100:
-            raise ValueError('优先 UP 主最多设置 100 个')
-    return result
+from uploaders import format_uploaders, matches_uploader, normalize_uploaders, uploader_profile
 
 
 def order_search_results(songs, preferred_uploaders=(), rule='balanced', follow=None, upstream=None):
     """Keep preferred uploaders at the top of Bilibili search results."""
+    profile = uploader_profile(preferred_uploaders)
+
+    def is_preferred(song):
+        return matches_uploader(profile, song.author or '', getattr(song, 'author_mid', ''))
+
     if follow:
         songs = follow.ranked_candidates(upstream, songs)
-    preferred = {normalized(name) for name in preferred_uploaders}
-    if preferred:
+    if profile[0] or profile[1]:
         if follow or rule != 'popular':
-            songs = sorted(songs, key=lambda song: (
-                0 if normalized(song.author or '') in preferred else 1))
+            songs = sorted(songs, key=lambda song: (0 if is_preferred(song) else 1))
         else:
-            songs = sorted(songs, key=lambda song: (
-                0 if normalized(song.author or '') in preferred else 1, -song.play))
+            songs = sorted(songs, key=lambda song: (0 if is_preferred(song) else 1, -song.play))
     elif rule == 'popular' and not follow:
         songs = sorted(songs, key=lambda song: -song.play)
     return songs
@@ -204,13 +176,22 @@ class DesktopService:
             return
         if action == 'preferredUploaders':
             uploaders = normalize_uploaders(value)
-            atomic_write(self.uploader_setting, '\n'.join(uploaders))
+            atomic_write(self.uploader_setting, format_uploaders(uploaders))
             player.preferred_uploaders = uploaders
             if player.follow:
                 player.follow.preferred_uploaders = uploaders
             self.event('preferredUploaders', uploaders)
             if player.follow and not player.follow.owned:
                 await player.follow.action('retry')
+            return
+        if action == 'searchUploaders':
+            query = value.strip() if isinstance(value, str) else ''
+            if not query:
+                raise ValueError('请输入要搜索的 UP 主名称')
+            if len(query) > 80:
+                raise ValueError('搜索关键词不能超过 80 个字符')
+            results = await player.sources.get('bilibili').search_uploaders(query)
+            self.event('uploaderSearch', {'query': query, 'results': results})
             return
         if action in ('connect', 'disconnect'):
             registry = player.sources.services

@@ -163,6 +163,7 @@ async function command(cmd, args) {
       stop();
       break;
     case "bili-search":
+    case "bili-uploader-search":
     case "bili-resolve":
     case "bili-login":
     case "bili-status":

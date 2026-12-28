@@ -9,6 +9,7 @@ from fingerprint import Fingerprinter, MIN_FRAMES, compare
 from library import Song
 from providers import Bilibili
 from netease import CloudMusic, NeteaseCatalog, normalized
+from uploaders import matches_uploader, uploader_profile
 from engine import Engine
 
 
@@ -223,8 +224,8 @@ class Controller:
     def is_preferred_uploader(self, song):
         if not self.preferred_uploaders:
             return False
-        author = normalized(song.author or '')
-        return bool(author) and any(author == normalized(name) for name in self.preferred_uploaders)
+        return matches_uploader(uploader_profile(self.preferred_uploaders),
+                                song.author or '', getattr(song, 'author_mid', ''))
 
     @staticmethod
     def duration_gap(track, song, stream=None):

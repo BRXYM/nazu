@@ -38,6 +38,7 @@ import "./style.css";
 type Song = {
   title: string;
   author: string;
+  author_mid?: string;
   duration: number;
   bvid: string;
   source: string;
@@ -45,13 +46,16 @@ type Song = {
   page: number;
   play?: number;
 };
+type UploaderEntry = { mid: string; name: string };
+type UploaderCandidate = { mid: string; name: string; info?: string };
 type List = { id: string; name: string; songs: Song[] };
 type State = {
   preferred: string;
   autoFollow: boolean;
   autoReplace: boolean;
   searchRule?: string;
-  preferredUploaders?: string[];
+  preferredUploaders?: UploaderEntry[];
+  uploaderSearch?: { query: string; results: UploaderCandidate[] };
   "follow-membership"?: { kind: "checking" | "vip" | "regular" | "unknown" | "restricted"; duration?: number };
   biliStatus?: string;
   videoLibrary: string;
@@ -127,20 +131,58 @@ const rankRules = [
 function uploaderKey(name = "") {
   return name.normalize("NFKC").trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
+function uploaderLabel(entry: UploaderEntry) {
+  return entry.name || `UP 主 ${entry.mid}`;
+}
+function mergeUploaderEntry(entries: UploaderEntry[], candidate: UploaderEntry) {
+  const mid = String(candidate.mid || "").trim();
+  const name = String(candidate.name || "").trim();
+  if (!mid && !name) return entries;
+  const next = entries.map((entry) => ({ ...entry }));
+  if (mid) {
+    const sameMid = next.findIndex((entry) => entry.mid === mid);
+    if (sameMid >= 0) {
+      next[sameMid] = { mid, name: name || next[sameMid].name };
+      return next;
+    }
+    const key = uploaderKey(name);
+    const legacy = next.findIndex(
+      (entry) => !entry.mid && !!key && uploaderKey(entry.name) === key,
+    );
+    if (legacy >= 0) {
+      next[legacy] = { mid, name: name || next[legacy].name };
+      return next;
+    }
+    return [...next, { mid, name }];
+  }
+  const key = uploaderKey(name);
+  if (!key || next.some((entry) => uploaderKey(entry.name) === key)) return entries;
+  return [...next, { mid: "", name }];
+}
 function UploaderEditor({
-  uploaders,
-  text,
+  entries,
+  saved,
   onChange,
+  onSearch,
   onSave,
-  rows = 3,
 }: {
-  uploaders: string[];
-  text: string;
-  onChange: (value: string) => void;
+  entries: UploaderEntry[];
+  saved: UploaderEntry[];
+  onChange: (entries: UploaderEntry[]) => void;
+  onSearch: (query: string) => Promise<UploaderCandidate[]>;
   onSave: () => Promise<boolean>;
-  rows?: number;
 }) {
   const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<UploaderCandidate[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [manual, setManual] = useState("");
+  const sequence = useRef(0);
+  const dirty = JSON.stringify(entries) !== JSON.stringify(saved);
+  const names = entries.map(uploaderLabel).join("、");
+
   async function save() {
     if (saving) return;
     setSaving(true);
@@ -150,7 +192,29 @@ function UploaderEditor({
       setSaving(false);
     }
   }
-  const names = uploaders.join("、");
+  async function runSearch() {
+    const text = query.trim();
+    if (!text || searching) return;
+    const current = ++sequence.current;
+    setSearching(true);
+    setSearchError("");
+    try {
+      const found = await onSearch(text);
+      if (current !== sequence.current) return;
+      setResults(found);
+      setSearched(true);
+    } catch (error) {
+      if (current !== sequence.current) return;
+      setResults([]);
+      setSearched(true);
+      setSearchError(error instanceof Error ? error.message : String(error || "搜索失败，请稍后重试"));
+    } finally {
+      if (current === sequence.current) setSearching(false);
+    }
+  }
+  function add(entry: UploaderEntry) {
+    onChange(mergeUploaderEntry(entries, entry));
+  }
   return (
     <div className="uploader-setting">
       <div className="uploader-heading">
@@ -158,25 +222,133 @@ function UploaderEditor({
           <Star size={15} />
           优先 UP 主
         </b>
-        <small>{uploaders.length ? `已设置 ${uploaders.length} 个` : "尚未设置"}</small>
+        <small>
+          {dirty ? "有未保存更改" : entries.length ? `已保存 ${entries.length} 个` : "尚未设置"}
+        </small>
       </div>
       <small>
-        每行一个 B 站 UP 主名称，也可用逗号分隔。保存后，搜索、自动匹配和接力播放会优先挑选这些
-        UP 主的可用音轨；没有可用匹配时再回退到其他 UP 主。
+        搜索并添加 B 站 UP 主，保存名称和唯一 UID（mid）。匹配时优先按 UID 判定，UP
+        主改名后仍有效；没有 UID 的旧配置按名称回退。
       </small>
-      <textarea
-        rows={rows}
-        aria-label="优先 UP 主列表"
-        value={text}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={"每行一个 UP 主名称\n例如：音乐UP主"}
-      />
+      <form
+        className="uploader-search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void runSearch();
+        }}
+      >
+        <input
+          type="search"
+          aria-label="搜索 B 站 UP 主"
+          placeholder="输入名称，搜索全站 UP 主"
+          value={query}
+          maxLength={80}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <Button type="submit" size="sm" variant="secondary" disabled={searching || !query.trim()}>
+          <Search size={14} />
+          {searching ? "搜索中…" : "搜索 UP 主"}
+        </Button>
+      </form>
+      {searchError && (
+        <small className="uploader-error" role="alert">
+          {searchError}
+        </small>
+      )}
+      {searched && !searching && !searchError && !results.length && (
+        <small className="uploader-empty-hint">
+          没有找到相关 UP 主，可尝试更完整的关键词，或在下方手动添加名称。
+        </small>
+      )}
+      {results.length > 0 && (
+        <div className="uploader-results" role="list" aria-label="UP 主搜索结果">
+          {results.map((candidate) => {
+            const hasMid = entries.some((entry) => entry.mid === candidate.mid);
+            const key = uploaderKey(candidate.name);
+            const legacy = entries.some(
+              (entry) => !entry.mid && !!key && uploaderKey(entry.name) === key,
+            );
+            return (
+              <div className="uploader-result" role="listitem" key={candidate.mid}>
+                <div className="uploader-result-info">
+                  <b title={candidate.name}>{candidate.name}</b>
+                  <small title={candidate.info}>
+                    UID {candidate.mid}
+                    {candidate.info ? ` · ${candidate.info}` : ""}
+                  </small>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={hasMid ? "ghost" : "secondary"}
+                  disabled={hasMid}
+                  onClick={() => add({ mid: candidate.mid, name: candidate.name })}
+                >
+                  {hasMid ? "已添加" : legacy ? "绑定 UID" : "添加"}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div className="uploader-entries" role="list" aria-label="已选优先 UP 主">
+        {entries.length ? (
+          entries.map((entry, index) => (
+            <div
+              className="uploader-entry"
+              role="listitem"
+              key={entry.mid || `name:${uploaderKey(entry.name)}:${index}`}
+            >
+              <div className="uploader-entry-info">
+                <b title={uploaderLabel(entry)}>{uploaderLabel(entry)}</b>
+                <small>
+                  {entry.mid ? `UID ${entry.mid}` : "仅名称匹配，建议搜索后绑定 UID"}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="uploader-remove"
+                title={`移除 ${uploaderLabel(entry)}`}
+                aria-label={`移除 ${uploaderLabel(entry)}`}
+                onClick={() => onChange(entries.filter((_, i) => i !== index))}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))
+        ) : (
+          <small className="uploader-empty-hint">
+            尚未添加优先 UP 主。搜索并添加后会保存 UID，优先按 UID 精确匹配。
+          </small>
+        )}
+      </div>
+      <form
+        className="uploader-manual"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const name = manual.trim();
+          if (!name || !uploaderKey(name)) return;
+          add({ mid: "", name });
+          setManual("");
+        }}
+      >
+        <input
+          aria-label="手动添加 UP 主名称"
+          placeholder="手动添加名称（未绑定 UID）"
+          value={manual}
+          maxLength={60}
+          onChange={(e) => setManual(e.target.value)}
+        />
+        <Button type="submit" size="sm" variant="ghost" disabled={!manual.trim() || !uploaderKey(manual)}>
+          添加名称
+        </Button>
+      </form>
       <div className="uploader-actions">
         <Button size="sm" variant="secondary" disabled={saving} onClick={save}>
           {saving ? "保存中…" : "保存优先 UP 主"}
         </Button>
         <small className="truncate" title={names}>
-          {uploaders.length ? `当前：${names}` : "当前尚未设置优先 UP 主"}
+          {entries.length ? `已选：${names}` : "尚未设置优先 UP 主"}
         </small>
       </div>
     </div>
@@ -238,11 +410,11 @@ function App() {
   const [serviceName, setServiceName] = useState("");
   const [base, setBase] = useState("");
   const [query, setQuery] = useState("");
-  const [uploaderText, setUploaderText] = useState("");
-  const savedUploaders = (state?.preferredUploaders || []).join("\n");
+  const [uploaderEntries, setUploaderEntries] = useState<UploaderEntry[]>([]);
+  const savedUploaderKey = JSON.stringify(state?.preferredUploaders || []);
   useEffect(() => {
-    setUploaderText(savedUploaders);
-  }, [savedUploaders]);
+    setUploaderEntries(state?.preferredUploaders || []);
+  }, [savedUploaderKey]);
   const [relay, setRelay] = useState(true);
   const [message, notify] = useState("");
   const [busy, loading] = useState(false);
@@ -272,12 +444,18 @@ function App() {
     }
   }
   async function saveUploaders() {
-    const data = await send("preferredUploaders", uploaderText);
+    const data = await send("preferredUploaders", uploaderEntries);
     if (data) {
+      if (data.preferredUploaders) setUploaderEntries(data.preferredUploaders);
       notify("已保存优先 UP 主，下次搜索生效");
       return true;
     }
     return false;
+  }
+  async function searchUploaders(query: string) {
+    const data = await request("searchUploaders", { value: query });
+    apply(data);
+    return data?.uploaderSearch?.results || [];
   }
   function go(id: number) {
     expand(false);
@@ -325,12 +503,26 @@ function App() {
   if (!state || !list) return <main>{message || "正在打开歌单…"}</main>;
   const collection = state.collection;
   const picks = Object.values(basket);
-  const preferredKeys = new Set((state.preferredUploaders || []).map(uploaderKey));
-  const isPreferredUploader = (author = "") => {
-    const key = uploaderKey(author);
-    return !!key && preferredKeys.has(key);
+  const preferredList = state.preferredUploaders || [];
+  const preferredMids = new Set(
+    preferredList.map((entry) => entry.mid.trim()).filter(Boolean),
+  );
+  const preferredNameOnlyKeys = new Set(
+    preferredList
+      .filter((entry) => !entry.mid.trim())
+      .map((entry) => uploaderKey(entry.name))
+      .filter(Boolean),
+  );
+  const preferredNameKeys = new Set(
+    preferredList.map((entry) => uploaderKey(entry.name)).filter(Boolean),
+  );
+  const isPreferredUploader = (song: Song) => {
+    const mid = (song.author_mid || "").trim();
+    const key = uploaderKey(song.author || "");
+    if (mid) return preferredMids.has(mid) || (!!key && preferredNameOnlyKeys.has(key));
+    return !!key && preferredNameKeys.has(key);
   };
-  const uploaderNames = (state.preferredUploaders || []).join("、");
+  const uploaderNames = preferredList.map(uploaderLabel).join("、");
   async function loadCollection(id: string) {
     setFetching(true);
     const result = await send("collection", {
@@ -521,9 +713,10 @@ function App() {
           <div className="overlay">
             <div className="dialog uploader-dialog">
               <UploaderEditor
-                uploaders={state.preferredUploaders || []}
-                text={uploaderText}
-                onChange={setUploaderText}
+                entries={uploaderEntries}
+                saved={state.preferredUploaders || []}
+                onChange={setUploaderEntries}
+                onSearch={searchUploaders}
                 onSave={async () => {
                   if (await saveUploaders()) {
                     show("");
@@ -531,7 +724,6 @@ function App() {
                   }
                   return false;
                 }}
-                rows={5}
               />
               <section>
                 <Button variant="secondary" onClick={() => show("")}>
@@ -722,11 +914,11 @@ function App() {
                     </small>
                   </div>
                   <UploaderEditor
-                    uploaders={state.preferredUploaders || []}
-                    text={uploaderText}
-                    onChange={setUploaderText}
+                    entries={uploaderEntries}
+                    saved={state.preferredUploaders || []}
+                    onChange={setUploaderEntries}
+                    onSearch={searchUploaders}
                     onSave={saveUploaders}
-                    rows={2}
                   />
                 </section>
               )}
@@ -881,7 +1073,7 @@ function App() {
                           ? "网易云 · "
                           : ""}
                       {song.author}
-                      {isPreferredUploader(song.author) && (
+                      {isPreferredUploader(song) && (
                         <small className="preferred-badge">优先 UP 主</small>
                       )}
                     </span>
@@ -1107,11 +1299,11 @@ function App() {
           {page === 4 && (
             <>
               <UploaderEditor
-                uploaders={state.preferredUploaders || []}
-                text={uploaderText}
-                onChange={setUploaderText}
+                entries={uploaderEntries}
+                saved={state.preferredUploaders || []}
+                onChange={setUploaderEntries}
+                onSearch={searchUploaders}
                 onSave={saveUploaders}
-                rows={4}
               />
               <strong>哔哩哔哩网页登录</strong>
               <p>搜索复用 Sumi 内的 B 站网页会话。登录后关闭网页并刷新状态。播放时直接使用 B 站视频音轨，也可使用授权媒体库或本地缓存。</p>

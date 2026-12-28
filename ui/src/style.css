@@ -623,7 +623,19 @@ footer input:disabled { cursor: default; }
 .uploader-heading b svg { color: #6154d9; }
 .uploader-heading small { margin-left: auto; white-space: nowrap; }
 .uploader-setting > small { line-height: 1.6; }
-.uploader-setting textarea { background: #fff; padding: 10px 12px; border-radius: 8px; font: inherit; font-size: 13px; line-height: 1.6; resize: vertical; min-height: 64px; color: inherit; }
+.uploader-setting input:not([type="range"]) { flex: 1 1 0; width: auto; min-width: 0; background: #fff; padding: 8px 11px; border-radius: 8px; font-size: 13px; }
+.uploader-search, .uploader-manual { width: 100%; min-width: 0; gap: 8px; }
+.uploader-error { color: #b23a48 !important; line-height: 1.5; }
+.uploader-empty-hint { color: #7b8095; font-size: 12px; }
+.uploader-results, .uploader-entries { display: flex; flex-direction: column; gap: 6px; max-height: 178px; overflow: auto; min-width: 0; }
+.uploader-results { max-height: 208px; }
+.uploader-result, .uploader-entry { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: #fff; min-width: 0; }
+.uploader-entry { padding: 7px 10px; }
+.uploader-result-info, .uploader-entry-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.uploader-result-info b, .uploader-entry-info b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uploader-result-info small, .uploader-entry-info small { font-size: 12px; line-height: 1.45; color: #7b8095; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uploader-remove { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 7px; color: #8a90a4; }
+.uploader-remove:hover { background: #f0eeff; color: #5143c3; }
 .uploader-actions { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .uploader-actions small { min-width: 0; }
 .search-preferences { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
@@ -635,7 +647,7 @@ footer input:disabled { cursor: default; }
 .uploader-shortcut small { color: #6e66aa; font-size: 12px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uploader-shortcut svg { flex: none; }
 .preferred-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 99px; background: #ede9ff; color: #5a4bc4; font-size: 11px; line-height: 1.5; font-weight: 600; vertical-align: 1px; }
-.uploader-dialog { width: min(560px, calc(100vw - 40px)); }
+.uploader-dialog { width: min(620px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow: auto; }
 .titlebar button.uploader-tool { display: flex; align-items: center; gap: 5px; padding: 0 7px; font-size: 12px; color: #575c72; white-space: nowrap; }
 .titlebar button.uploader-tool i { font-style: normal; font-size: 10px; line-height: 1; min-width: 15px; height: 15px; padding: 0 4px; display: grid; place-items: center; border-radius: 99px; background: #eae7ff; color: #5143c3; }
 @media (max-width: 1120px) {

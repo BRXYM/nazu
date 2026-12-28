@@ -174,6 +174,31 @@ class Bilibili:
         rows = await self.player.engine.call('bili-search', query=query, timeout=23)
         return [Song.from_result(row) for row in rows if BVID.fullmatch(row.get('bvid', ''))], 0
 
+    async def search_uploaders(self, query):
+        query = query.strip() if isinstance(query, str) else ''
+        if not query:
+            return []
+        rows = await self.player.engine.call('bili-uploader-search', query=query, timeout=25)
+        if not isinstance(rows, list):
+            return []
+        results = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            mid = str(row.get('mid') or '').strip()
+            name = str(row.get('name') or '').replace('\r', ' ').replace('\n', ' ').strip()
+            if not (mid.isascii() and mid.isdigit() and len(mid) <= 20) or not name:
+                continue
+            if mid in seen:
+                continue
+            seen.add(mid)
+            info = str(row.get('info') or '').replace('\r', ' ').replace('\n', ' ').strip()
+            results.append({'mid': mid, 'name': name[:60].strip(), 'info': info[:160]})
+            if len(results) >= 24:
+                break
+        return results
+
     async def resolve(self, song):
         local = self.player.sources.get('local')
         if not local.scanned and local.root.is_dir():
@@ -210,9 +235,11 @@ class Bilibili:
                 raise ValueError('音轨地址无效')
             duration = int(round(float(data.get('duration') or song.duration or 0)))
             page = int(data.get('page') or song.page)
+            author_mid = str(data.get('author_mid') or song.author_mid or '').strip()
             from artwork import video_cover
             return dict(asdict(song), audioUrl=audio_url, direct=True, duration=duration, page=page,
-                        cid=data.get('cid'), cover=video_cover(data.get('cover')))
+                        cid=data.get('cid'), cover=video_cover(data.get('cover')),
+                        author_mid=author_mid)
         except (ValueError, TypeError, KeyError) as error:
             raise RuntimeError('该视频尚无可用音轨') from error
 
